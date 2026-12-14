@@ -166,11 +166,17 @@ class NetworkView(QWidget):
         self.backdrop = []; self.backdrops = []; self.calib_pts = []; self.show = dict(subcatch=True, nodes=True, links=True, labels=True, backdrop=True, roads=True)
         self.node_r, self.link_w, self.bg = 6, 2.5, QColor(250, 250, 248)
         self.link_color, self.node_color, self.legend = {}, {}, None   # {name: 0..1}, legend = (title_links, title_nodes, ...)
+        self.link_rgb, self.node_flood, self.legend_box, self.catch_conn, self.sel_catch = {}, {}, None, {}, None
         self.s, self.s0, self.ox, self.oy, self._moved, self._drag = 1.0, 1.0, 0.0, 0.0, False, None
 
     def set_model(self, inp, road=None, site=None, keep_view=False):
         self.has_model = True
         self.nodes = {n: (v.x, v.y, v.kind) for n, v in inp.nodes().items()}
+        try:
+            from ..core import roles as _RC
+            self.catch_conn = _RC.catch_connections(inp)
+        except Exception:
+            self.catch_conn = {}
         vert = {}
         for r in inp.rows("VERTICES"):
             vert.setdefault(r[0], []).append((float(r[1]), float(r[2])))
@@ -358,6 +364,8 @@ class NetworkView(QWidget):
     def mouseDoubleClickEvent(self, e):
         if self.tool == "select":
             pos = e.position(); n = self.hit_node(pos.x(), pos.y()); l = self.hit_link(pos.x(), pos.y())
+            cn = self.catch_at(*self.screen_to_world(pos.x(), pos.y()))
+            if cn and not n: self.item_open.emit("catch", cn); return
             if n: self.item_open.emit("node", n); return
             if l: self.item_open.emit("link", l); return
         elif self.tool is not None: return
@@ -373,6 +381,7 @@ class NetworkView(QWidget):
             pg = QPolygonF([self.W(x, y) for x, y in poly])
             p.setBrush(QColor(120, 190, 120, 60)); p.setPen(QPen(QColor(70, 150, 70), 1, Qt.DashLine)); p.drawPolygon(pg)
             c = pg.boundingRect().center(); p.setPen(QColor(50, 120, 50)); p.setFont(QFont("Sans", 8)); p.drawText(c, name)
+        if self.show["subcatch"]: self._paint_catch_links(p)
         for name, poly in self.rpolys.items():
             pg = QPolygonF([self.W(x, y) for x, y in poly])
             p.setBrush(QColor(70, 130, 220, 90)); p.setPen(QPen(QColor(30, 80, 170), 2)); p.drawPolygon(pg)
@@ -391,9 +400,9 @@ class NetworkView(QWidget):
         for name, pts in (self.links.items() if self.show["links"] else ()):
             sel = name == self.sel or name in self.sel_links
             kind = self.kinds.get(name)
-            col = QColor(220, 90, 20) if sel else (_ramp(self.link_color[name]) if name in self.link_color else QColor(200, 40, 160) if kind == "WEIR" else
+            col = QColor(220, 90, 20) if sel else (QColor(*self.link_rgb[name][:3]) if name in self.link_rgb else _ramp(self.link_color[name]) if name in self.link_color else QColor(200, 40, 160) if kind == "WEIR" else
                                                     QColor(130, 60, 190) if kind == "ORIFICE" else QColor(30, 90, 170))
-            lw = self.link_w * self.link_wscale.get(name, 1.0)
+            lw = self.link_w * self.link_wscale.get(name, 1.0) * (1.0 + 0.45 * max(0, (self.link_rgb[name][3] if name in self.link_rgb else 0) - 1))
             p.setPen(QPen(col, lw + 1.5 if sel else lw, Qt.DashLine if kind == "WEIR" else Qt.DotLine if kind == "ORIFICE" else Qt.SolidLine))
             q = [self.W(x, y) for x, y in pts]; p.drawPolyline(QPolygonF(q))
             if self.flow_on and name in self.link_flow_dir:      # titik putih bergerak searah aliran
@@ -425,7 +434,7 @@ class NetworkView(QWidget):
                 p.setBrush(QColor(0, 150, 170) if up else QColor(140, 70, 190)); p.setPen(QPen(Qt.white, 1.2))
                 p.drawPolygon(QPolygonF([QPointF(c.x(), c.y() + R_ if up else c.y() - R_), QPointF(c.x() - R_, c.y() - R_ if up else c.y() + R_), QPointF(c.x() + R_, c.y() - R_ if up else c.y() + R_)]))
             else:
-                p.setBrush(_ramp(self.node_color[name]) if name in self.node_color else QColor(255, 255, 255)); p.setPen(QPen(QColor(30, 60, 120), 2)); p.drawEllipse(c, self.node_r, self.node_r)
+                p.setBrush(_ramp(self.node_color[name]) if (name in self.node_color and not self.legend_box) else QColor(255, 255, 255)); p.setPen(QPen(QColor(30, 60, 120), 2)); p.drawEllipse(c, self.node_r, self.node_r)
             if self.show["labels"] and (self.s >= self.s0 * 2.5 or kind in ("OUTFALL", "STORAGE") or getattr(self, "roles", {}).get(name) in ("CATCH_OUT", "RES_IN", "RES_OUT")):   # label node muncul saat di-zoom
                 p.setPen(QColor(40, 40, 40)); p.setFont(QFont("Sans", 8, QFont.Bold)); p.drawText(c + QPointF(8, 14), name)
                 if kind == "STORAGE" and name in self.node_info: p.setFont(QFont("Sans", 8)); p.setPen(QColor(20, 70, 160)); p.drawText(c + QPointF(8, 27), self.node_info[name])
@@ -433,7 +442,45 @@ class NetworkView(QWidget):
         p.drawText(QPointF(8, 14), f"{len(self.nodes)} nodes · {len(self.links)} channels · {len(self.polys)} catchments   |   wheel = zoom, drag = pan, double-click = fit, F3 = snap, Ctrl+click = copy coordinates")
         self._paint_overlay(p)
 
+    def _paint_catch_links(self, p):
+        """Titik catchment (lingkaran hijau di centroid) + panah ke node tempat air pertama masuk jaringan, dengan persen bila dibagi."""
+        for name, ((cx, cy), outs) in self.catch_conn.items():
+            c = self.W(cx, cy); sel = name == self.sel_catch
+            for node, f in outs:
+                if node not in self.nodes: continue
+                q = self.W(*self.nodes[node][:2]); p.setPen(QPen(QColor(30, 140, 60) if not sel else QColor(220, 90, 20), 1.6 + 1.6 * f, Qt.DashLine)); p.drawLine(c, q)
+                dx, dy = q.x() - c.x(), q.y() - c.y(); L = math.hypot(dx, dy) or 1.0; ux, uy = dx / L, dy / L; tip = QPointF(q.x() - ux * 9, q.y() - uy * 9)
+                p.setBrush(QColor(30, 140, 60) if not sel else QColor(220, 90, 20)); p.setPen(Qt.NoPen)
+                p.drawPolygon(QPolygonF([tip, QPointF(tip.x() - ux * 9 - uy * 4.5, tip.y() - uy * 9 + ux * 4.5), QPointF(tip.x() - ux * 9 + uy * 4.5, tip.y() - uy * 9 - ux * 4.5)]))
+                if len(outs) > 1:
+                    p.setFont(QFont("Sans", 8, QFont.Bold)); p.setPen(QColor(20, 100, 40)); p.drawText(QPointF((c.x() + q.x()) / 2 + 4, (c.y() + q.y()) / 2 - 3), f"{f * 100:.0f}%")
+            p.setBrush(QColor(255, 255, 255)); p.setPen(QPen(QColor(30, 140, 60) if not sel else QColor(220, 90, 20), 2.2)); p.drawEllipse(c, 7, 7)
+            p.setBrush(QColor(30, 140, 60) if not sel else QColor(220, 90, 20)); p.setPen(Qt.NoPen); p.drawEllipse(c, 3, 3)
+
+    def catch_at(self, x, y, tol_px=11):
+        best, bd = None, tol_px / max(self.s, 1e-9)
+        for name, ((cx, cy), _o) in self.catch_conn.items():
+            d = math.hypot(cx - x, cy - y)
+            if d <= bd: best, bd = name, d
+        return best
+
+    def _paint_flood(self, p):
+        for name, rel in self.node_flood.items():
+            if name not in self.nodes: continue
+            c = self.W(*self.nodes[name][:2]); r = self.node_r + 7 + 14 * math.sqrt(max(min(rel, 1.0), 0.05))
+            p.setBrush(QColor(220, 30, 40, 70)); p.setPen(QPen(QColor(220, 30, 40, 200), 1.5)); p.drawEllipse(c, r, r)
+            p.setBrush(QColor(220, 30, 40)); p.setPen(QPen(Qt.white, 1.2)); p.drawEllipse(c, self.node_r + 1, self.node_r + 1)
+            p.setPen(QColor(255, 255, 255)); p.setFont(QFont("Sans", 7, QFont.Bold)); p.drawText(QRectF(c.x() - 8, c.y() - 8, 16, 16), Qt.AlignCenter, "!")
+
     def _paint_overlay(self, p):
+        if self.node_flood: self._paint_flood(p)
+        if self.legend_box:
+            title, items = self.legend_box; p.setFont(QFont("Sans", 8)); tw = max(p.fontMetrics().horizontalAdvance(t) for _, t in items + [(None, title)]) + 34
+            h = 20 + 17 * len(items); x0, y0 = self.width() - tw - 10, 10
+            p.setBrush(QColor(255, 255, 255, 225)); p.setPen(QPen(QColor(150, 150, 150), 1)); p.drawRoundedRect(QRectF(x0, y0, tw, h), 4, 4)
+            p.setFont(QFont("Sans", 8, QFont.Bold)); p.setPen(QColor(30, 30, 30)); p.drawText(QPointF(x0 + 8, y0 + 14), title); p.setFont(QFont("Sans", 8))
+            for i, (col, t) in enumerate(items):
+                yy = y0 + 22 + 17 * i; p.setBrush(col); p.setPen(Qt.NoPen); p.drawRect(QRectF(x0 + 8, yy, 16, 9)); p.setPen(QColor(30, 30, 30)); p.drawText(QPointF(x0 + 30, yy + 9), t)
         if self.sel_node in self.nodes:
             c = self.W(*self.nodes[self.sel_node][:2]); p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(220, 90, 20), 3)); p.drawEllipse(c, 11, 11)
         if self.region:
@@ -442,7 +489,7 @@ class NetworkView(QWidget):
             p.setFont(QFont("Sans", 13, QFont.Bold)); tw = p.fontMetrics().horizontalAdvance(self.anim_label) + 20
             p.setBrush(QColor(255, 255, 255, 215)); p.setPen(QPen(QColor(30, 100, 190), 1.5)); p.drawRoundedRect(QRectF(8, 56, tw, 28), 5, 5)
             p.setPen(QColor(20, 70, 150)); p.drawText(QRectF(8, 56, tw, 28), Qt.AlignCenter, self.anim_label)
-        if self.legend:
+        if self.legend and not self.legend_box:
             title, lo, hi = self.legend; x0, y0 = self.width() - 150, 12; lines = title.split(" | "); yy = (len(lines) - 1) * 12
             p.setFont(QFont("Sans", 8, QFont.Bold)); p.setPen(QColor(30, 30, 30))
             for k, ln in enumerate(lines): p.drawText(QPointF(x0, y0 + 10 + 12 * k), ln)

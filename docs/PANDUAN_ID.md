@@ -147,3 +147,11 @@ Tab 3D sekarang memakai renderer OpenGL (shading halus, bayangan matahari, anti-
   Qmasuk dihitung dari neraca massa (Qmasuk = Qkeluar + dV/dt), jadi sudah termasuk catchment yang membuang langsung ke reservoir.
 - **Undo/Redo.** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z; tiap aksi berlabel; `Edit → Undo history…` untuk mundur ke langkah mana pun. Termasuk impor CAD yang
   menimpa model. Tab Drawing (CAD 2D) punya undo sendiri.
+
+## Peta hasil, shortcut, dan titik masuk catchment
+
+- **Peta kapasitas / banjir** (`Analyze → Capacity / flooding`, otomatis nyala setelah Run): saluran hijau (< 80% debit penuh), kuning (80-100%), oranye (Q > Qfull),
+  merah (node di ujungnya banjir). Node banjir diberi lingkaran merah "!". Panel **Problems** menampilkan daftar node banjir dan saluran yang tidak sanggup; klik dua kali untuk zoom.
+- **Titik masuk catchment.** Tiap catchment punya titik hijau di tengahnya dengan panah ke node tempat air masuk jaringan. Klik dua kali titik itu (atau `Drainage → Connect catchment`)
+  untuk memilih node / titik di saluran, dan **membagi debit** ke sampai empat arah dengan persen. Tiap bagian jadi sub-catchment sendiri (`<nama>`, `<nama>_B`, …).
+- **Keyboard.** Ctrl+Z / Ctrl+Y, **Esc** = kembali ke Select (tekan lagi = batal pilih), semua tombol ribbon punya shortcut (lihat tooltip), dan **Ctrl+Shift+P** membuka daftar semua perintah.

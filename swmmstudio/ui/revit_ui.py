@@ -56,10 +56,13 @@ def make_icon(glyph: str, color: str = ACCENT, size: int = 32) -> QIcon:
     p.drawText(pm.rect(), Qt.AlignCenter, glyph); p.end(); return QIcon(pm)
 
 
+REG = []     # semua tombol besar ribbon: dict(tab, panel, text, btn, key) -> dipakai shortcut & command palette
+
+
 class Panel(QWidget):
     """Satu panel ribbon: grid tombol + judul di bawah."""
     def __init__(self, title):
-        super().__init__(); v = QVBoxLayout(self); v.setContentsMargins(6, 4, 6, 0); v.setSpacing(0)
+        super().__init__(); self.title = title; self.items = []; v = QVBoxLayout(self); v.setContentsMargins(6, 4, 6, 0); v.setSpacing(0)
         self.row = QHBoxLayout(); self.row.setSpacing(2); v.addLayout(self.row, 1)
         t = QLabel(title); t.setObjectName("panelTitle"); t.setAlignment(Qt.AlignHCenter); v.addWidget(t)
 
@@ -68,6 +71,7 @@ class Panel(QWidget):
         b.setMinimumWidth(max(58, max(b.fontMetrics().horizontalAdvance(t) for t in (text.split(chr(10)) or [text])) + 18)); b.setToolTip(tip or text); b.setCheckable(checkable)
         if callable(fn): (b.toggled if checkable else b.clicked).connect(lambda *a, fn=fn: fn(*(a[:1] if checkable else ())))
         if group is not None: group.addButton(b)
+        e = dict(tab=None, panel=self.title, text=text.replace("\n", " "), btn=b, key=None, tip=tip or text.replace("\n", " ")); self.items.append(e); REG.append(e)
         self.row.addWidget(b); return b
 
     def stack(self, items):
@@ -87,6 +91,7 @@ class Ribbon(QTabWidget):
     def add_tab(self, name, panels):
         page = QWidget(); h = QHBoxLayout(page); h.setContentsMargins(4, 2, 4, 0); h.setSpacing(0)
         for i, p in enumerate(panels):
+            for e in getattr(p, "items", []): e["tab"] = name
             if i: s = QFrame(); s.setObjectName("panelSep"); h.addWidget(s)
             h.addWidget(p)
         h.addStretch()
@@ -152,22 +157,31 @@ class PropertiesPalette(QWidget):
     def __init__(self, win):
         super().__init__(); self.win = win; v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0)
         self.head = QLabel(); self.head.setStyleSheet("background:#dfe3e8; padding:6px; font-weight:bold;"); v.addWidget(self.head)
-        sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.body = QWidget(); self.form = QVBoxLayout(self.body); self.form.setAlignment(Qt.AlignTop)
+        sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame); sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded); self.body = QWidget(); self.body.setMinimumWidth(0); self.form = QVBoxLayout(self.body); self.form.setAlignment(Qt.AlignTop); self.form.setContentsMargins(0, 0, 6, 0)
         sc.setWidget(self.body); v.addWidget(sc, 1); self.btn = QPushButton("Apply"); self.btn.setStyleSheet(f"background:{ACCENT}; color:white; padding:5px; border:none;"); self.btn.clicked.connect(self._apply)
-        v.addWidget(self.btn); self.setMinimumWidth(280); self.fields = {}; self.target = (None, None); self.refresh()
+        v.addWidget(self.btn); self.setMinimumWidth(260); self.fields = {}; self.target = (None, None); self.refresh()
 
     def _group(self, title, rows):
         lab = QLabel(title); lab.setStyleSheet("background:#eef0f3; padding:3px 6px; font-weight:bold; color:#333;"); self.form.addWidget(lab)
-        w = QWidget(); f = QFormLayout(w); f.setContentsMargins(8, 2, 4, 6); f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow); f.setRowWrapPolicy(QFormLayout.DontWrapRows)
-        for text, wd in rows: f.addRow(text, wd)
+        w = QWidget(); f = QFormLayout(w); f.setContentsMargins(8, 2, 4, 6); f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow); f.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        w.setMinimumWidth(0); w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        for text, wd in rows:
+            if isinstance(wd, QComboBox): wd.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); wd.setMinimumContentsLength(8)
+            if isinstance(wd, QWidget): wd.setMinimumWidth(0)
+            if isinstance(wd, QPushButton): wd.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            if not text: f.addRow(wd)
+            else: f.addRow(text, wd)
         self.form.addWidget(w)
 
     @staticmethod
-    def _ro(text): l = QLabel(str(text)); l.setTextInteractionFlags(Qt.TextSelectableByMouse); return l
+    def _ro(text):
+        l = QLabel(str(text)); l.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        if len(str(text)) > 34: l.setWordWrap(True); l.setMinimumHeight(l.fontMetrics().height() * (1 + len(str(text)) // 30) + 4)
+        return l
 
     @staticmethod
     def _sp(v, lo=-1e6, hi=1e6, dec=3, step=0.1):
-        s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(dec); s.setSingleStep(step); s.setValue(v); s.setButtonSymbols(QDoubleSpinBox.NoButtons); s.setMinimumWidth(60); s.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); return s
+        s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(dec); s.setSingleStep(step); s.setValue(v); s.setButtonSymbols(QDoubleSpinBox.NoButtons); s.setMinimumWidth(90); s.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); s.setAlignment(Qt.AlignRight); return s
 
     def refresh(self):
         while self.form.count():
@@ -296,7 +310,7 @@ class RevitUI:
         # Drainage
         d1 = P("Nodes"); d1.big("Junction", "J", T("junction"), "#1565c0"); d1.big("Outfall", "OF", T("outfall"), "#c62828"); d1.big("Reservoir", "R", T("storage"), "#00838f")
         d2 = P("Conveyance"); d2.big("Channel", "→", T("link"), "#1565c0", "Draw channels: click start, then end points")
-        d3 = P("Catchment"); d3.big("Catchment", "▱", T("catchment"), "#2e7d32")
+        d3 = P("Catchment"); d3.big("Catchment", "▱", T("catchment"), "#2e7d32"); d3.big("Connect\ncatchment", "→●", lambda *_: self.catchment_connect(), "#2e7d32", "Choose the node / channel point where the catchment water first enters the network; split the discharge into several directions (also: double-click the green dot on the map)")
         d4 = P("Settings"); d4.big("Defaults", "⚙", self.defaults_dialog, "#5b6b7c"); d4.big("Rainfall", "☂", self.rain_dialog, "#1565c0")
         d5 = P("Structures (manual)"); K_ = lambda k: (lambda *_: self.component_add(k))
         d5.big("Control\nbox", "BK", K_("bak"), "#37474f", "Add a control box (bak kontrol) on a node or on a channel at a station"); d5.big("Drop", "TJ", K_("drop"), "#ef6c00", "Drop structure (terjunan) at the downstream end of a channel")
@@ -354,6 +368,7 @@ class RevitUI:
         # Analyze
         a1 = P("Simulation"); a1.big("Run", "▶", self.run, "#2e7d32"); a1.big("Options", "⚙", self.sim_options, "#5b6b7c"); a1.big("Check\nmodel", "✓", self.run_audit, "#ef6c00"); a1.big("Check\nCAD input", "CK", self.run_cad_check, "#ef6c00")
         a2 = P("Results on map"); a2.big("Links\nQ/Qfull", "Q", lambda: self._set_legend("links", "qfull"), "#c62828"); a2.big("Nodes\ndepth", "D", lambda: self._set_legend("nodes", "depth"), "#c62828")
+        a2.big("Capacity /\nflooding", "!", self.problems_map, "#c62828", "Colour channels by capacity (green OK, yellow near, orange over, red flooding) and mark flooded nodes"); a2.big("Problems\nlist", "≣", self.show_problems, "#c62828", "List of flooded nodes and channels that cannot carry the discharge")
         a2.big("Clear\ncolors", "✕", lambda: (self._set_legend("links", "none"), self._set_legend("nodes", "none")), "#5b6b7c")
         a3 = P("Reports"); a3.big("Status", "i", self.report_status, "#00838f"); a3.big("Time\nseries", "∿", self.graph_series, "#00838f"); a3.big("Profile", "⌒", self.graph_profile, "#00838f"); a3.big("Table", "▦", self.table_by_variable, "#00838f"); a3.big("Statistics", "Σ", self.report_stats, "#00838f")
         a4 = P("Quantities"); a4.big("Volumes /\ntop of ditch", "m³", self.quantities_dialog, "#ef6c00", "Concrete, excavation, backfill, formwork per channel + set wall top above road for all channels")
@@ -396,11 +411,16 @@ class RevitUI:
         # ----- docks
         self.browser = ProjectBrowser(self); self.props = PropertiesPalette(self)
         self.dock_browser = QDockWidget("Project Browser", self); self.dock_browser.setWidget(self.browser); self.addDockWidget(Qt.LeftDockWidgetArea, self.dock_browser)
-        self.dock_props = QDockWidget("Properties", self); self.dock_props.setWidget(self.props); self.addDockWidget(Qt.RightDockWidgetArea, self.dock_props)
+        self.dock_props = QDockWidget("Properties", self); self.dock_props.setWidget(self.props); self.dock_props.setMinimumWidth(320); self.addDockWidget(Qt.RightDockWidgetArea, self.dock_props)
+        from .problems_panel import ProblemsPanel
+        self.dock_problems = QDockWidget("Problems (flooding / capacity)", self); self.dock_problems.setWidget(ProblemsPanel(self)); self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_problems); self.dock_problems.hide()
+        self.resizeDocks([self.dock_props, self.dock_browser], [380, 230], Qt.Horizontal)
         self.menuBar().setVisible(False)   # tampilan Revit: tanpa menu klasik (bisa dinyalakan di View → Classic menus)
         self.anim_setup(); self._init_geometry(); self._ui_last = None; self.refresh_ui()
         from PySide6.QtGui import QShortcut, QKeySequence
         QShortcut(QKeySequence("F6"), self, activated=self.anim_toggle)
+        from .keys import KeyManager
+        self.keys = KeyManager(self)
         from PySide6.QtCore import QTimer
         self._ui_timer = QTimer(self); self._ui_timer.timeout.connect(self._ui_poll); self._ui_timer.start(300)
 

@@ -234,3 +234,103 @@ def classify_nodes(inp: InpModel) -> None:
         elif n in into_res and v.kind == "JUNCTION": set_role(inp, n, "RES_IN")
         elif n in from_res and v.kind == "JUNCTION": set_role(inp, n, "RES_OUT")
         elif n.startswith("CO_"): set_role(inp, n, "CATCH_OUT")
+
+
+# ================================================================== arah masuk catchment (satu atau banyak titik)
+SPLIT_TAG = "SPLIT_"
+
+
+def _sub_rows(inp, sec, name): return [r for r in inp.rows(sec) if r and r[0] == name]
+
+
+def split_root(inp, catch: str) -> str:
+    for r in inp.rows("TAGS"):
+        if len(r) >= 3 and r[0].lower() == "subcatch" and r[1] == catch and r[2].startswith(SPLIT_TAG):
+            return r[2][len(SPLIT_TAG):]
+    return catch
+
+
+def catch_group(inp, root: str) -> list:
+    """[root] + semua anak hasil pembagian."""
+    kids = [r[1] for r in inp.rows("TAGS") if len(r) >= 3 and r[0].lower() == "subcatch" and r[2] == SPLIT_TAG + root]
+    return [root] + sorted(kids)
+
+
+def catch_targets(inp, catch: str) -> list:
+    """Daftar tujuan catchment (root dari `catch`): [(sub, outlet_node, fraksi_luas)]."""
+    root = split_root(inp, catch); rows = {r[0]: r for r in inp.rows("SUBCATCHMENTS")}
+    mem = [m for m in catch_group(inp, root) if m in rows]
+    tot = sum(float(rows[m][3]) for m in mem) or 1.0
+    return [(m, rows[m][2], float(rows[m][3]) / tot) for m in mem]
+
+
+def catch_connections(inp) -> dict:
+    """{root: (centroid, [(outlet_node, fraksi)])} -- untuk digambar di peta."""
+    polys = catchment_polys(inp); out = {}
+    for r in inp.rows("SUBCATCHMENTS"):
+        root = split_root(inp, r[0])
+        if root != r[0] or root not in polys: continue
+        out[root] = (centroid(polys[root]), [(o, f) for _, o, f in catch_targets(inp, root)])
+    return out
+
+
+def point_at_station(inp, link: str, station: float):
+    nodes = inp.nodes(); c = inp.conduits()[link]
+    v = _verts(inp, link, nodes[c.from_node], nodes[c.to_node]); tot = sum(math.hypot(v[i + 1][0] - v[i][0], v[i + 1][1] - v[i][1]) for i in range(len(v) - 1))
+    s = min(max(station, 0.0), tot); acc = 0.0
+    for i in range(len(v) - 1):
+        seg = math.hypot(v[i + 1][0] - v[i][0], v[i + 1][1] - v[i][1])
+        if acc + seg >= s and seg > 0:
+            t = (s - acc) / seg; return (v[i][0] + t * (v[i + 1][0] - v[i][0]), v[i][1] + t * (v[i + 1][1] - v[i][1])), tot
+        acc += seg
+    return v[-1], tot
+
+
+def set_catch_targets(inp, catch: str, targets: list) -> list:
+    """Arahkan seluruh debit catchment ke satu atau beberapa titik masuk.
+    targets = [(spec, persen)], spec = "NamaNode"  atau  ("link", "C5", station_m) = titik di saluran (dibuat junction CO_*, saluran dipecah).
+    Pembagian debit dilakukan dengan membagi luas + lebar aliran catchment sesuai persen -> tiap bagian jadi sub-catchment sendiri
+    (<nama>, <nama>_B, <nama>_C, ...) dengan parameter lain identik. Mengembalikan daftar (sub, node, fraksi)."""
+    if not targets: raise E.EditError("no target given")
+    root = split_root(inp, catch); rows = {r[0]: r for r in inp.rows("SUBCATCHMENTS")}
+    if root not in rows: raise E.EditError(f"catchment {root} not found")
+    pct = [max(float(p), 0.0) for _, p in targets]; s = sum(pct)
+    if s <= 0: raise E.EditError("percentages must be > 0")
+    fr = [p / s for p in pct]
+    mem = [m for m in catch_group(inp, root) if m in rows]
+    A0 = sum(float(rows[m][3]) for m in mem); W0 = sum(float(rows[m][5]) for m in mem)
+    base = list(rows[root]); sub_a = _sub_rows(inp, "SUBAREAS", root); inf = _sub_rows(inp, "INFILTRATION", root)
+    poly = [r for r in inp.rows("POLYGONS") if r[0] == root]
+    # titik di saluran -> buat junction (pecah dari hilir ke hulu supaya station tetap valid)
+    resolved = [None] * len(targets); lk = {}
+    for i, (spec, _) in enumerate(targets):
+        if isinstance(spec, (tuple, list)) and spec and spec[0] == "link": lk.setdefault(spec[1], []).append((float(spec[2]), i))
+        else:
+            if E.node_kind(inp, spec) is None: raise E.EditError(f"node {spec} does not exist")
+            resolved[i] = spec
+    for link, lst in lk.items():
+        if link not in inp.conduits(): raise E.EditError(f"channel {link} does not exist")
+        for st, i in sorted(lst, reverse=True):
+            pt, tot = point_at_station(inp, link, st)
+            nm = f"CO_{root}" if f"CO_{root}" not in E.all_names(inp) else E.unique_name(inp, f"CO_{root}_")
+            split_conduit(inp, link, pt, nm); set_role(inp, nm, "CATCH_OUT"); resolved[i] = nm
+    # bersihkan anak lama
+    for m in mem[1:]:
+        for sec in ("SUBCATCHMENTS", "SUBAREAS", "INFILTRATION", "POLYGONS", "COVERAGES", "LOADINGS"):
+            E._remove(inp, sec, lambda r, m=m: r and r[0] == m)
+        E._remove(inp, "TAGS", lambda r, m=m: len(r) >= 3 and r[0].lower() == "subcatch" and r[1] == m)
+    out = []
+    for k, (node, f) in enumerate(zip(resolved, fr)):
+        name = root if k == 0 else f"{root}_{chr(65 + k)}"
+        area, width = A0 * f, W0 * f
+        if k == 0:
+            inp.update_rows("SUBCATCHMENTS", lambda r: (r.__setitem__(2, node) or r.__setitem__(3, f"{area:.4f}") or r.__setitem__(5, f"{width:.2f}") or r) if r[0] == root else None)
+        else:
+            nr = list(base); nr[0] = name; nr[2] = node; nr[3] = f"{area:.4f}"; nr[5] = f"{width:.2f}"
+            E._append(inp, "SUBCATCHMENTS", nr)
+            for r in sub_a: E._append(inp, "SUBAREAS", [name] + r[1:])
+            for r in inf: E._append(inp, "INFILTRATION", [name] + r[1:])
+            for r in poly: E._append(inp, "POLYGONS", [name] + r[1:])
+            E._append(inp, "TAGS", ["Subcatch", name, SPLIT_TAG + root])
+        out.append((name, node, f))
+    return out

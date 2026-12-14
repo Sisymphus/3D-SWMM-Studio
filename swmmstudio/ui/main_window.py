@@ -376,6 +376,9 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         tool, d = self.net_view.tool, self.defaults
         if tool == "calib": self._calib_click(x, y); return
         if tool == "select":
+            cn = None if (node or link) else self.net_view.catch_at(x, y)
+            if cn: self.net_view.sel_catch = cn; self.statusBar().showMessage(f"Catchment {cn}: double-click its green dot to choose where its water enters (and split it)"); self.net_view.update()
+            elif self.net_view.sel_catch: self.net_view.sel_catch = None
             self.net_view.sel_node = node or None
             if link and not node: self.net_view.set_selected(link); self.cb_link.setCurrentText(link)
             elif node: self.net_view.set_selected(None)
@@ -455,6 +458,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
 
     def _open_item(self, kind, name):
         if self.inp is None: return
+        if kind == "catch": self.catchment_connect(name); return
         if kind == "node":
             n = self.nodes.get(name)
             if not n: return
@@ -538,6 +542,23 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         if not self._need_model(): return
         from .components_dialog import ComponentManager
         ComponentManager(self, focus).exec()
+
+    def catchment_connect(self, catch=None):
+        if not self._need_model(): return
+        if not self.inp.rows("SUBCATCHMENTS"): QMessageBox.information(self, "Catchment", "The model has no catchment yet. Draw one with the Catchment tool."); return
+        from .outlets_dialog import CatchmentConnectDialog
+        CatchmentConnectDialog(self, catch or self.net_view.sel_catch).exec()
+
+    def problems_map(self):
+        """Warnai peta: saluran per kelas kapasitas + node banjir (merah)."""
+        if self.result is None: self.run()
+        if self.result is None: return
+        self._set_legend("links", "problems"); self._set_legend("nodes", "problems"); self.tabs.setCurrentWidget(self.net_panel)
+
+    def show_problems(self):
+        if self.result is None: self.run()
+        if self.result is None: return
+        self.dock_problems.show(); self.dock_problems.raise_()
 
     def catchment_outlets_dialog(self):
         if not self._need_model(): return
@@ -645,5 +666,10 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         self.rpt_text.setPlainText(open(rpt, encoding="utf-8", errors="replace").read())
         self._refresh_road()
         cr, cf, _ = r.continuity
+        from ..core import problems as PR
+        self.problems = PR.analyze(self.inp, r, self.nodes, self.conduits)
+        self.dock_problems.widget().set_data(*self.problems)
+        if self.legend_links == "none" and self.legend_nodes == "none": self.legend_links = self.legend_nodes = "problems"
         self._apply_legends(); self._refresh_status_buttons(); self.anim_reset(); self.anim_show()
+        if any(p.cls >= 2 for p in self.problems[1]) or self.problems[0]: self.dock_problems.show()
         self.statusBar().showMessage(f"Done — {len(r.times)} frames | continuity runoff {cr:.2f}%  routing {cf:.2f}% | warnings: {r.warnings}")

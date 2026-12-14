@@ -6,6 +6,7 @@ from __future__ import annotations
 import os, sys, json, shlex, shutil, subprocess
 from PySide6.QtCore import Qt, QSettings, QUrl, QProcess
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QPainter
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QMessageBox, QFileDialog, QDialog, QToolButton, QMenu, QLabel, QApplication, QTextBrowser, QVBoxLayout)
 from ..core import edit
 from ..core.rpt import read_rpt, TABLES, errors_and_warnings
@@ -92,8 +93,8 @@ class SwmmMenus:
             act(ob, lab, lambda on, k=k: (self.net_view.show.__setitem__(k, on), self.net_view.update()), checkable=True, checked=True)
         lg = m.addMenu("Legends")
         self._legend_actions = {}
-        for scope, title, items in (("links", "Color links by", (("none", "None"), ("qfull", "Max Q / full flow"), ("vel", "Max velocity"))),
-                                    ("nodes", "Color nodes by", (("none", "None"), ("depth", "Max depth / max allowed"), ("flood", "Max overflow")))):
+        for scope, title, items in (("links", "Color links by", (("none", "None"), ("problems", "Capacity check (OK / near / over / flooding)"), ("qfull", "Max Q / full flow"), ("vel", "Max velocity"))),
+                                    ("nodes", "Color nodes by", (("none", "None"), ("problems", "Flooded nodes (red)"), ("depth", "Max depth / max allowed"), ("flood", "Max overflow")))):
             sub = lg.addMenu(title); g = QActionGroup(self); g.setExclusive(True)
             for key, lab in items:
                 a = act(sub, lab, lambda _=False, s=scope, k=key: self._set_legend(s, k), checkable=True, checked=(key == "none")); g.addAction(a)
@@ -102,6 +103,7 @@ class SwmmMenus:
         act(tb, "Edit toolbar", lambda on: self.net_panel.box_edit.setVisible(on), checkable=True, checked=True)
         # ---- Project
         m = mb.addMenu("&Project")
+        act(m, "Catchment discharge points / split…", self.catchment_connect)
         act(m, "Catchment outlets (CO_ junctions)…", self.catchment_outlets_dialog); act(m, "Reservoir water balance…", self.reservoir_report)
         act(m, "Mark selected node: outlet to reservoir", lambda: self.set_role_selected("RES_IN")); act(m, "Mark selected node: ordinary outlet", lambda: self.set_role_selected("OUTFALL")); m.addSeparator()
         act(m, "Summary…", self.project_summary); act(m, "Details…", self.project_details)
@@ -112,6 +114,7 @@ class SwmmMenus:
         m.addSeparator(); act(m, "Run Simulation", self.run, "F5")
         # ---- Report
         m = mb.addMenu("&Report")
+        act(m, "Capacity / flooding map", self.problems_map); act(m, "Problems list (flooded nodes, over-capacity channels)", self.show_problems); m.addSeparator()
         act(m, "Status", self.report_status)
         sm = m.addMenu("Summary")
         for lab, key in (("Node depths", "Node Depth Summary"), ("Node flooding", "Node Flooding Summary"), ("Link flows", "Link Flow Summary"), ("Conduit surcharge", "Conduit Surcharge Summary")):
@@ -308,6 +311,17 @@ class SwmmMenus:
 
     def _apply_legends(self):
         v, r = self.net_view, self.result; v.link_color, v.node_color, v.legend = {}, {}, None
+        v.link_rgb, v.node_flood, v.legend_box = {}, {}, None
+        if r is not None and (self.legend_links == "problems" or self.legend_nodes == "problems") and getattr(self, "problems", None):
+            from ..core import problems as PR
+            npr, lpr = self.problems
+            if self.legend_links == "problems":
+                v.link_rgb = {p.name: (*PR.CLASS_RGB[p.cls], p.cls) for p in lpr}
+                v.legend_box = ("Channel capacity / flooding", [(QColor(*PR.CLASS_RGB[k]), PR.CLASS_NAME[k] + f"  [{sum(1 for p in lpr if p.cls == k)}]") for k in range(4)]
+                                + [(QColor(210, 30, 40), f"● red circle = flooded node  [{len(npr)}]")])
+            if self.legend_nodes == "problems":
+                mx = max([p.overflow for p in npr] or [1.0]) or 1.0; v.node_flood = {p.name: p.overflow / mx for p in npr}
+            self.statusBar().showMessage(PR.summary(npr, lpr))
         if r is not None:
             if self.legend_links in ("qfull", "vel"):
                 vals = {n: (r.max_flow(n) / r.link_fullflow[i] if (self.legend_links == "qfull" and r.link_fullflow[i]) else r.max_velocity(n) if self.legend_links == "vel" else 0.0) for i, n in enumerate(r.link_names)}

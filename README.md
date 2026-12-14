@@ -157,3 +157,16 @@ Cara build `.exe`: tab **Actions → Build Windows → Run workflow**.
 - **Undo / Redo.** Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; every action is labelled in the status bar; `Edit → Undo history…` (or the ribbon *History*
   button) rolls back to any earlier step. Covers edits, components, auto-design, catchment outlets and a CAD import that replaces the model.
   The Drawing (2D CAD) tab has its own separate undo.
+
+## Results on the map, shortcuts and catchment entry points
+
+- **Capacity / flooding map** (`Analyze → Capacity / flooding`, switched on automatically after a run): channels are green (< 80 % of full flow),
+  yellow (80-100 %), orange (Q > Qfull) or red (an end node floods); flooded nodes get a red circle with "!". The **Problems** panel lists flooded
+  nodes (peak flooding rate) and the channels over/near capacity; double-click a row to zoom to it.
+- **Catchment entry points.** Every catchment has a green dot at its centroid with arrows to the node(s) where its water enters the network.
+  Double-click the dot (or `Drainage → Connect catchment`) to choose the node, or a point on a channel, and to **split the discharge** into up to
+  four directions by percentage. Each share becomes its own sub-catchment (`<name>`, `<name>_B`, …) with the same parameters; area and flow width are
+  divided by the share.
+- **Keyboard.** Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z), **Esc** = back to Select (press again to clear the selection), every ribbon button has a key shown in
+  its tooltip (S select, M move, J junction, L channel, C catchment, K connect catchment, W problems map, Shift/Ctrl+Shift combos for the rest),
+  and **Ctrl+Shift+P** (or Ctrl+/) opens the searchable list of all commands and shortcuts. Letters work on the 2D Network tab only, never while typing in a field.
