@@ -155,3 +155,18 @@ Tab 3D sekarang memakai renderer OpenGL (shading halus, bayangan matahari, anti-
 - **Titik masuk catchment.** Tiap catchment punya titik hijau di tengahnya dengan panah ke node tempat air masuk jaringan. Klik dua kali titik itu (atau `Drainage → Connect catchment`)
   untuk memilih node / titik di saluran, dan **membagi debit** ke sampai empat arah dengan persen. Tiap bagian jadi sub-catchment sendiri (`<nama>`, `<nama>_B`, …).
 - **Keyboard.** Ctrl+Z / Ctrl+Y, **Esc** = kembali ke Select (tekan lagi = batal pilih), semua tombol ribbon punya shortcut (lihat tooltip), dan **Ctrl+Shift+P** membuka daftar semua perintah.
+
+
+## Link catchment (klik untuk menyambung)
+Pilih alat **Link catchment** (tab Drainage atau Edit bar). Klik catchment (di dalam poligon atau titik hijaunya), lalu klik node atau titik di saluran tempat air masuk. Shift+klik menambah arah kedua (dibagi rata). Esc / klik kanan membatalkan. Untuk persentase sendiri pakai **Split flow…**.
+
+
+## Bagi catchment, hujan di reservoir, dan neraca sumber air
+- **Split catchment** (tab Drainage, tombol *Split catchment*, atau Shift+S): klik titik A lalu titik B; garis lurus A-B (diperpanjang) membelah catchment yang terkena jadi dua bagian. **Divide into N…** (Shift+D) membagi satu catchment jadi N bagian luas sama. Tiap bagian jadi catchment sendiri (`<nama>`, `<nama>_P2`, …) dengan luas sesuai poligonnya, lebar aliran sebanding luas, parameter lain sama. Arahkan tiap bagian dengan **Link catchment**. Poligon cekung dipotong sederhana (bagian bisa tersambung tipis); periksa hasilnya di peta. Catchment yang sudah dibagi per persen debit (Split flow) harus dikembalikan ke satu titik dulu.
+- **Hujan di atas reservoir.** SWMM TIDAK otomatis menghitung hujan yang jatuh di node storage. Di model ini hujan itu dihitung lewat subcatchment `S_<reservoir>` (luas = luas permukaan, 100% impervious, tanpa infiltrasi, outlet = reservoir). Tombol **Reservoir rain** (Shift+R) menambahkannya bila belum ada. Tanpa subcatchment itu hujan di permukaan reservoir diabaikan.
+- **Air masuk reservoir** dari: (1) saluran (inlet CIN_*), (2) limpasan catchment yang membuang langsung ke reservoir, (3) hujan di permukaannya (`S_<reservoir>`). Laporan reservoir menampilkan rincian dari laporan SWMM (Node Inflow Summary + Subcatchment Runoff Summary): total, dari saluran, dan langsung (per subcatchment). Kurva Qin pada grafik dihitung dari neraca massa per 5 menit sehingga bisa sedikit berbeda (puncaknya lebih tinggi beberapa persen) dari angka laporan SWMM; angka laporan SWMM lebih akurat. Keluaran = debit saluran/orifice yang berawal di reservoir. Evaporasi dan infiltrasi dasar reservoir tidak dihitung.
+
+
+## Klik catchment & debit saluran
+- **Klik catchment** (di dalam poligon atau titik hijau, alat Select): palet Properties menampilkan luas (ha dan m²), luas poligon, % impervious, lebar aliran, slope, tujuan air (node + persen), dan setelah Run: hujan, tinggi limpasan, koefisien limpasan, **debit puncak (m³/s)**, volume limpasan, serta debit puncak saluran yang tersambung di titik masuknya. Status bar juga menampilkan ringkasannya. Debit dibaca dari laporan SWMM (Subcatchment Runoff Summary); catchment yang dibagi per persen debit dijumlahkan.
+- **Debit di saluran:** setelah Run, tiap saluran diberi label debit puncak (m³/s) di peta (View → Objects → *Peak flow labels*, bisa dimatikan). Klik saluran: status bar dan Properties menampilkan debit puncak, Q/Qfull, dan kecepatan maksimum.

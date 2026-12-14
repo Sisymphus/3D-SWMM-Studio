@@ -163,10 +163,11 @@ class NetworkView(QWidget):
         self.tool = "select"; self.pending = None; self.poly = []; self.has_model = False
         self.sel_nodes, self.sel_links, self.region = set(), set(), None
         self.flow_on, self.flow_phase, self.link_flow_dir, self.link_wscale, self.node_fill, self.anim_label = False, 0.0, {}, {}, {}, ""
-        self.backdrop = []; self.backdrops = []; self.calib_pts = []; self.show = dict(subcatch=True, nodes=True, links=True, labels=True, backdrop=True, roads=True)
+        self.backdrop = []; self.backdrops = []; self.calib_pts = []; self.show = dict(subcatch=True, nodes=True, links=True, labels=True, backdrop=True, roads=True, qlabels=True)
         self.node_r, self.link_w, self.bg = 6, 2.5, QColor(250, 250, 248)
         self.link_color, self.node_color, self.legend = {}, {}, None   # {name: 0..1}, legend = (title_links, title_nodes, ...)
         self.link_rgb, self.node_flood, self.legend_box, self.catch_conn, self.sel_catch = {}, {}, None, {}, None
+        self.link_q = {}
         self.s, self.s0, self.ox, self.oy, self._moved, self._drag = 1.0, 1.0, 0.0, 0.0, False, None
 
     def set_model(self, inp, road=None, site=None, keep_view=False):
@@ -419,6 +420,8 @@ class NetworkView(QWidget):
             plen = sum(((q[i + 1].x() - q[i].x()) ** 2 + (q[i + 1].y() - q[i].y()) ** 2) ** 0.5 for i in range(len(q) - 1))
             if self.show["labels"] and (plen > 90 or sel):      # label saluran hanya bila cukup panjang di layar
                 p.setPen(QColor(20, 60, 120)); p.setFont(QFont("Sans", 8)); p.drawText(mid + QPointF(6, -6), name)
+                if self.show.get("qlabels") and name in self.link_q:
+                    p.setPen(QColor(150, 40, 20)); p.setFont(QFont("Sans", 8, QFont.Bold)); p.drawText(mid + QPointF(6, 6), f"{self.link_q[name]:.2f} m³/s")
         for name, (x, y, kind) in (self.nodes.items() if self.show["nodes"] else ()):
             c = self.W(x, y)
             if name in self.sel_nodes: p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(220, 90, 20), 3)); p.drawEllipse(c, self.node_r + 5, self.node_r + 5)
@@ -456,6 +459,21 @@ class NetworkView(QWidget):
                     p.setFont(QFont("Sans", 8, QFont.Bold)); p.setPen(QColor(20, 100, 40)); p.drawText(QPointF((c.x() + q.x()) / 2 + 4, (c.y() + q.y()) / 2 - 3), f"{f * 100:.0f}%")
             p.setBrush(QColor(255, 255, 255)); p.setPen(QPen(QColor(30, 140, 60) if not sel else QColor(220, 90, 20), 2.2)); p.drawEllipse(c, 7, 7)
             p.setBrush(QColor(30, 140, 60) if not sel else QColor(220, 90, 20)); p.setPen(Qt.NoPen); p.drawEllipse(c, 3, 3)
+
+    def catch_pick(self, x, y):
+        """Catchment di titik (x,y): titik hijau dulu, lalu di dalam poligonnya."""
+        c = self.catch_at(x, y)
+        if c: return c
+        for name in self.catch_conn:
+            pts = self.polys.get(name)
+            if not pts or len(pts) < 3: continue
+            ins = False; j = len(pts) - 1
+            for i in range(len(pts)):
+                xi, yi = pts[i]; xj, yj = pts[j]
+                if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi: ins = not ins
+                j = i
+            if ins: return name
+        return None
 
     def catch_at(self, x, y, tol_px=11):
         best, bd = None, tol_px / max(self.s, 1e-9)
@@ -507,6 +525,8 @@ class NetworkView(QWidget):
                     "link": "Click start node (or empty point), then end points; right-click/Esc = stop",
                     "move": "Click a node, then click its new position", "delete": "Click a node or channel to delete (Ctrl+Z to undo)",
                     "catchment": "Click polygon corners; Enter or right-click = finish, Esc = cancel",
+                    "catchsplit": "Click point A, then point B: the straight line through A-B cuts the catchment under it into two parts. Esc/right-click = cancel",
+                    "catchlink": "Click a catchment (inside it or its green dot), then click the node or channel where its water enters. Shift+click = add another direction. Right-click/Esc = cancel",
                     "calib": "Calibrate backdrop: click point A, then point B (snap helps); Esc = cancel"}.get(self.tool, "")
             p.setFont(QFont("Sans", 9, QFont.Bold)); p.setPen(QColor(200, 70, 0)); p.drawText(QPointF(8, 48), f"[{self.tool.upper()}] {hint}")
         for i, (cx, cy) in enumerate(self.calib_pts):
@@ -588,6 +608,8 @@ class NetworkPanel(QWidget):
                               ("outfall", "+ Outfall", "Add an outfall"), ("storage", "+ Reservoir", "Add a storage/reservoir node"),
                               ("link", "+ Channel", "Draw channels between nodes (click start, then end points)"),
                               ("move", "Move", "Move a node"), ("catchment", "+ Catchment", "Draw a catchment polygon"),
+                              ("catchsplit", "Split catchment", "Cut a catchment polygon into parts: click two points to define the cut line (the line is extended across the polygon)"),
+                              ("catchlink", "Link catchment", "Click a catchment, then click the node or channel point where its water enters (Shift+click = add a second direction, split equally)"),
                               ("delete", "Delete", "Delete a node or channel")):
             b = QPushButton(lab); b.setCheckable(True); b.setToolTip(tip); self.grp.addButton(b); self.tool_btn[key] = b
             b.toggled.connect(lambda on, k=key: on and self.set_tool(k)); ebar.addWidget(_fit_btn(b))

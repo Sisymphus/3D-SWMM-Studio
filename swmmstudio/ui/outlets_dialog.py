@@ -64,6 +64,15 @@ class ReservoirReport(QDialog):
     def show_one(self):
         b = self.cur(); self.info.setText(b.summary() + f"\nIn: {', '.join(b.in_links) or '-'}  |  Out: {', '.join(b.out_links) or '-'}  "
                                           "(Qin = Qout + dV/dt, includes catchment runoff draining directly into the reservoir)")
+        from ..core import reservoir as RV2
+        sr = RV2.surface_rain(self.win.inp, b.name); txt = ""
+        try: src = RV2.sources_from_rpt(self.win.rpt_text.toPlainText(), self.win.inp, b.name)
+        except Exception: src = {}
+        if src.get("total_vol") is not None:
+            txt = (f"\nWater into the reservoir (SWMM report): total {src['total_vol']:,.0f} m3 = from channels {src['channel_vol']:,.0f} m3 + direct runoff {src['lateral_vol']:,.0f} m3 (peak {src['lateral_peak']:.2f} of {src['total_peak']:.2f} m3/s)."
+                   + "  Direct: " + ", ".join(f"{n} {v:,.0f} m3 / {q:.2f} m3/s" for n, v, q in src["direct"]))
+        txt += ("\nRain on the reservoir surface: counted by subcatchment " + sr + "." if sr else "\n** No rain on the reservoir surface is counted (no surface-rain subcatchment). Use the ribbon button Reservoir rain. **")
+        self.info.setText(self.info.text() + txt)
         self.tabs.clear()
         self.tabs.addTab(PlotWidget([("Q in", b.t_h, b.inflow), ("Q out", b.t_h, b.outflow)], "Inflow / outflow", "hours", "m3/s"), "Discharge")
         self.tabs.addTab(PlotWidget([("Volume", b.t_h, b.volume)], "Stored volume", "hours", "m3"), "Storage")

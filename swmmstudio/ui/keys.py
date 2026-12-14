@@ -20,7 +20,8 @@ EXPLICIT = {
     ("Modify", "Select"): "S", ("Modify", "Region"): "G", ("Modify", "Pan"): "H", ("Modify", "Properties"): "P", ("Modify", "Move"): "M",
     ("Modify", "Delete"): "X", ("Modify", "Reverse"): "V", ("Modify", "Group edit"): "Shift+E", ("Modify", "Group delete"): "Shift+X",
     ("Drainage", "Junction"): "J", ("Drainage", "Outfall"): "O", ("Drainage", "Reservoir"): "R", ("Drainage", "Channel"): "L",
-    ("Drainage", "Catchment") : "C", ("Drainage", "Connect catchment"): "K", ("Drainage", "Control box"): "B", ("Drainage", "Drop"): "D",
+    ("Drainage", "Catchment") : "C", ("Drainage", "Link catchment"): "K", ("Drainage", "Split flow…"): "Shift+K", ("Drainage", "Split catchment"): "Shift+S", ("Drainage", "Divide into N…"): "Shift+D", ("Drainage", "Reservoir rain"): "Shift+R",
+    ("Analyze", "Top elevation flat / sloped"): "Shift+T", ("Drainage", "Control box"): "B", ("Drainage", "Drop"): "D",
     ("Drainage", "Stepped channel"): "T", ("Drainage", "Culvert"): "U", ("Drainage", "Inlet / grating"): "I",
     ("Drainage", "Auto- design"): "Shift+A", ("Drainage", "Catchment outlets"): "Shift+O", ("Drainage", "Reservoir report"): "Shift+V",
     ("Analyze", "Run"): "F9", ("Analyze", "Problems"): "W", ("Analyze", "Links Q/Qfull"): "Q", ("Analyze", "Nodes depth"): "N",
@@ -62,7 +63,7 @@ class KeyManager(QObject):
         for e in self.entries:
             k = EXPLICIT.get((e["tab"], e["text"])) or next((v for (t, p), v in EXPLICIT.items() if t == e["tab"] and e["text"].startswith(p) and p == e["text"]), None)
             if k and _norm(k) not in taken: e["key"] = _norm(k); taken.add(e["key"])
-        pools = ("Shift+{}", "Ctrl+Shift+{}", "Ctrl+Alt+{}")
+        pools = ("Shift+{}", "Ctrl+Shift+{}", "Ctrl+Alt+{}", "Alt+Shift+{}", "Ctrl+Alt+Shift+{}")
         for e in self.entries:
             if e["key"]: continue
             letters = [c.upper() for c in e["text"] if c.isalpha()] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")

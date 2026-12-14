@@ -112,3 +112,55 @@ def to_csv(b: ReservoirBalance, path: str) -> None:
         f.write("t_jam,Qmasuk_m3s,Qmasuk_dari_saluran_m3s,Qkeluar_m3s,Volume_m3,Kedalaman_m\n")
         for i in range(len(b.t_h)):
             f.write(f"{b.t_h[i]:.3f},{b.inflow[i]:.4f},{b.inflow_links[i]:.4f},{b.outflow[i]:.4f},{b.volume[i]:.1f},{b.depth[i]:.3f}\n")
+
+
+# ================================================================== hujan di atas reservoir + rincian sumber air
+def surface_rain(inp: InpModel, name: str):
+    """Subcatchment yang mewakili hujan di permukaan reservoir (outlet = reservoir, ~100% impervious, luas ~ luas permukaan). None bila tidak ada."""
+    st = next((r for r in inp.rows("STORAGE") if r[0] == name), None)
+    if st is None: return None
+    try: area_ha = float(st[7]) / 10000.0 if st[4].upper() == "FUNCTIONAL" else None
+    except (ValueError, IndexError): area_ha = None
+    for r in inp.rows("SUBCATCHMENTS"):
+        if r[2] == name and float(r[4]) >= 95.0 and (area_ha is None or abs(float(r[3]) - area_ha) <= 0.1 * area_ha): return r[0]
+    return None
+
+
+def add_surface_rain(inp: InpModel, name: str) -> str:
+    """Tambahkan subcatchment hujan-di-permukaan untuk reservoir `name` (luas = luas permukaan reservoir, 100% impervious, tanpa infiltrasi/penyimpanan cekungan).
+    SWMM TIDAK otomatis menghitung hujan yang jatuh di atas node storage; tanpa subcatchment ini hujan di atas reservoir diabaikan."""
+    if surface_rain(inp, name): raise E.EditError(f"{name} already has a surface-rain subcatchment")
+    st = next((r for r in inp.rows("STORAGE") if r[0] == name), None)
+    if st is None: raise E.EditError(f"reservoir {name} not found")
+    if st[4].upper() != "FUNCTIONAL": raise E.EditError("only reservoirs with a constant/functional area are supported (surface area is read from it)")
+    area = float(st[7])
+    gage = (inp.rows("RAINGAGES") or [[None]])[0][0]
+    if gage is None: raise E.EditError("model has no rain gage")
+    sn = f"S_{name}"; k = 2
+    while sn in E.all_names(inp): sn = f"S_{name}_{k}"; k += 1
+    E._append(inp, "SUBCATCHMENTS", [sn, gage, name, f"{area / 10000.0:.4f}", "100", f"{area ** 0.5:.2f}", "0.5", "0"])
+    E._append(inp, "SUBAREAS", [sn, "0.010", "0.15", "0", "0", "100", "OUTLET"])
+    E._append(inp, "INFILTRATION", [sn, "0", "0", "4", "7", "0"])
+    return sn
+
+
+def sources_from_rpt(rpt_text: str, inp: InpModel, name: str) -> dict:
+    """Rincian air masuk reservoir dari laporan SWMM (Node Inflow Summary + Subcatchment Runoff Summary):
+    lateral = limpasan subcatchment yang langsung membuang ke reservoir (termasuk hujan di permukaannya), sisanya = dari saluran."""
+    out = dict(lateral_peak=None, total_peak=None, lateral_vol=None, total_vol=None, direct=[])
+    lines = rpt_text.splitlines(); sec = None
+    direct = {r[0] for r in inp.rows("SUBCATCHMENTS") if r[2] == name}
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("Node Inflow Summary"): sec = "n"; continue
+        if s.startswith("Subcatchment Runoff Summary"): sec = "s"; continue
+        if s.startswith("Node Depth Summary") or s.startswith("Node Flooding Summary") or s.startswith("Storage Volume Summary") or s.startswith("Outfall Loading") or s.startswith("Link Flow Summary") or s.startswith("LID Performance"): sec = None
+        t = s.split()
+        if sec == "n" and t and t[0] == name and len(t) >= 9:
+            try: out.update(lateral_peak=float(t[2]), total_peak=float(t[3]), lateral_vol=float(t[6]) * 1000.0, total_vol=float(t[7]) * 1000.0)
+            except ValueError: pass
+        if sec == "s" and t and t[0] in direct and len(t) >= 11:
+            try: out["direct"].append((t[0], float(t[8]) * 1000.0, float(t[9])))
+            except ValueError: pass
+    if out["total_vol"] is not None: out["channel_vol"] = out["total_vol"] - out["lateral_vol"]
+    return out

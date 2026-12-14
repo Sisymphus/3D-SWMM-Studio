@@ -334,3 +334,138 @@ def set_catch_targets(inp, catch: str, targets: list) -> list:
             E._append(inp, "TAGS", ["Subcatch", name, SPLIT_TAG + root])
         out.append((name, node, f))
     return out
+
+
+# ================================================================== penamaan node menurut peran
+_NODE_COLS = {"JUNCTIONS": (0,), "OUTFALLS": (0,), "STORAGE": (0,), "DIVIDERS": (0,), "COORDINATES": (0,), "CONDUITS": (1, 2), "PUMPS": (1, 2),
+              "ORIFICES": (1, 2), "WEIRS": (1, 2), "OUTLETS": (1, 2), "SUBCATCHMENTS": (2,), "INFLOWS": (0,), "DWF": (0,), "TREATMENT": (0,), "RDII": (0,)}
+
+
+def rename_node(inp: InpModel, old: str, new: str) -> None:
+    """Ganti nama node di SEMUA section yang merujuknya (koordinat, saluran, catchment, inflow, tag)."""
+    if old == new: return
+    if new in E.all_names(inp): raise E.EditError(f"name {new} already exists")
+    for sec, cols in _NODE_COLS.items():
+        def fn(r, cols=cols):
+            if not any(len(r) > c and r[c] == old for c in cols): return None
+            r = list(r)
+            for c in cols:
+                if len(r) > c and r[c] == old: r[c] = new
+            return r
+        inp.update_rows(sec, fn)
+    def tg(r):
+        if len(r) >= 3 and r[0].upper() == "NODE" and r[1] == old:
+            r = list(r); r[1] = new; return r
+        return None
+    inp.update_rows("TAGS", tg)
+
+
+def apply_role_names(inp: InpModel) -> dict:
+    """Beri nama berbeda menurut peran: CO_<catchment> (buangan catchment), RI_<nama> (outlet ke reservoir), RO_<nama> (keluar reservoir).
+    Outfall (outlet biasa) dan reservoir tidak diganti. Mengembalikan {nama_lama: nama_baru}."""
+    roles = all_roles(inp); mp = {}
+    outs = {}
+    for r in inp.rows("SUBCATCHMENTS"): outs.setdefault(r[2], []).append(r[0])
+    for n, role in list(roles.items()):
+        if role == "RES_IN": new = n if n.startswith("RI_") else "RI_" + n
+        elif role == "RES_OUT": new = n if n.startswith("RO_") else "RO_" + n
+        elif role == "CATCH_OUT":
+            if n.startswith("CO_"): continue
+            c = split_root(inp, outs.get(n, [n])[0]); new = "CO_" + (c[2:] if c.startswith("S_") else c)
+        else: continue
+        if new == n: continue
+        base, k = new, 2
+        while new in E.all_names(inp) or new in mp.values(): new = f"{base}_{k}"; k += 1
+        rename_node(inp, n, new); mp[n] = new
+    return mp
+
+
+# ================================================================== bagi poligon catchment (geometri)
+def poly_area(p):
+    return abs(sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))) / 2.0
+
+
+def clip_half(p, nx, ny, c):
+    """Potong poligon p, sisakan bagian dengan nx*x + ny*y <= c (Sutherland-Hodgman, satu bidang)."""
+    out = []; n = len(p)
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]; da = nx * a[0] + ny * a[1] - c; db = nx * b[0] + ny * b[1] - c
+        if da <= 0: out.append(a)
+        if (da < 0 < db) or (db < 0 < da):
+            t = da / (da - db); out.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+    return out
+
+
+def cut_by_line(p, a, b):
+    """Garis lurus melalui a-b (diperpanjang) membagi poligon jadi dua. -> [bagian_kiri, bagian_kanan] (yang kosong dibuang)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]; L = math.hypot(dx, dy)
+    if L < 1e-9: raise E.EditError("cut line has zero length")
+    nx, ny = -dy / L, dx / L; c = nx * a[0] + ny * a[1]
+    parts = [clip_half(p, nx, ny, c), clip_half(p, -nx, -ny, -c)]
+    return [q for q in parts if len(q) >= 3 and poly_area(q) > 1e-6]
+
+
+def strips_equal_area(p, n):
+    """Bagi poligon jadi n bagian luas sama dengan garis tegak lurus sumbu terpanjang (bounding box). -> list poligon."""
+    xs = [q[0] for q in p]; ys = [q[1] for q in p]
+    ux, uy = (1.0, 0.0) if (max(xs) - min(xs)) >= (max(ys) - min(ys)) else (0.0, 1.0)
+    proj = [ux * q[0] + uy * q[1] for q in p]; lo, hi = min(proj), max(proj); total = poly_area(p); cuts = []
+    for k in range(1, n):
+        target = total * k / n; a, b = lo, hi
+        for _ in range(60):
+            m = (a + b) / 2
+            if poly_area(clip_half(p, ux, uy, m)) < target: a = m
+            else: b = m
+        cuts.append((a + b) / 2)
+    edges = [lo - 1.0] + cuts + [hi + 1.0]; parts = []
+    for i in range(n):
+        q = clip_half(p, ux, uy, edges[i + 1]); q = clip_half(q, -ux, -uy, -edges[i]) if len(q) >= 3 else q
+        if len(q) >= 3: parts.append(q)
+    return parts
+
+
+def divide_catchment(inp, catch: str, parts: list) -> list:
+    """Ganti catchment `catch` dengan beberapa bagian (poligon). Bagian pertama memakai nama lama, sisanya <nama>_P2, _P3, ...
+    Luas bagian = luas model x (luas poligon bagian / total); lebar aliran ikut luas; parameter lain identik; outlet awal sama dengan induknya
+    (arahkan masing-masing dengan alat Link catchment)."""
+    rows = {r[0]: r for r in inp.rows("SUBCATCHMENTS")}
+    if catch not in rows: raise E.EditError(f"catchment {catch} not found")
+    if split_root(inp, catch) != catch or len(catch_group(inp, catch)) > 1:
+        raise E.EditError(f"{catch} is already split by discharge share; set it back to one discharge point first")
+    if len(parts) < 2: raise E.EditError("the cut does not divide the catchment (line outside the polygon?)")
+    base = list(rows[catch]); A0, W0 = float(base[3]), float(base[5]); tot = sum(poly_area(q) for q in parts)
+    sub_a = _sub_rows(inp, "SUBAREAS", catch); inf = _sub_rows(inp, "INFILTRATION", catch)
+    E._remove(inp, "POLYGONS", lambda r: r and r[0] == catch)
+    out = []
+    for k, q in enumerate(parts):
+        f = poly_area(q) / tot; area, width = A0 * f, W0 * f
+        name = catch if k == 0 else _part_name(inp, catch, k + 1)
+        if k == 0:
+            inp.update_rows("SUBCATCHMENTS", lambda r: (r.__setitem__(3, f"{area:.4f}") or r.__setitem__(5, f"{width:.2f}") or r) if r[0] == catch else None)
+        else:
+            nr = list(base); nr[0] = name; nr[3] = f"{area:.4f}"; nr[5] = f"{width:.2f}"; E._append(inp, "SUBCATCHMENTS", nr)
+            for r in sub_a: E._append(inp, "SUBAREAS", [name] + r[1:])
+            for r in inf: E._append(inp, "INFILTRATION", [name] + r[1:])
+        for x, y in q: E._append(inp, "POLYGONS", [name, f"{x:.3f}", f"{y:.3f}"])
+        out.append((name, area))
+    return out
+
+
+def _part_name(inp, catch, k):
+    used = E.all_names(inp) | {r[0] for r in inp.rows("SUBCATCHMENTS")}
+    name = f"{catch}_P{k}"; i = k
+    while name in used: i += 1; name = f"{catch}_P{i}"
+    return name
+
+
+def split_catchment_line(inp, catch, a, b) -> list:
+    poly = catchment_polys(inp).get(catch)
+    if not poly: raise E.EditError(f"{catch} has no polygon")
+    return divide_catchment(inp, catch, cut_by_line(poly, a, b))
+
+
+def split_catchment_n(inp, catch, n) -> list:
+    poly = catchment_polys(inp).get(catch)
+    if not poly: raise E.EditError(f"{catch} has no polygon")
+    if n < 2 or n > 20: raise E.EditError("number of parts must be 2..20")
+    return divide_catchment(inp, catch, strips_equal_area(poly, int(n)))

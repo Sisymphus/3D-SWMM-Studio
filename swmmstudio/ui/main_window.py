@@ -374,13 +374,23 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
 
     def _tool_click(self, x, y, node, link):
         tool, d = self.net_view.tool, self.defaults
+        if tool != "catchlink": self._cl_pick = None
+        if tool != "catchsplit": self._cs_a = None
         if tool == "calib": self._calib_click(x, y); return
         if tool == "select":
-            cn = None if (node or link) else self.net_view.catch_at(x, y)
-            if cn: self.net_view.sel_catch = cn; self.statusBar().showMessage(f"Catchment {cn}: double-click its green dot to choose where its water enters (and split it)"); self.net_view.update()
-            elif self.net_view.sel_catch: self.net_view.sel_catch = None
+            cn = None if (node or link) else self.net_view.catch_pick(x, y)
+            if cn:
+                nv_ = self.net_view; nv_.sel_nodes = set(); nv_.sel_links = set(); nv_.sel_node = None; nv_.set_selected(None)
+                nv_.sel_catch = cn; nv_.update(); self._catch_status(cn)
+            elif self.net_view.sel_catch:
+                self.net_view.sel_catch = None
+                if hasattr(self, "props"): self.props.refresh()
             self.net_view.sel_node = node or None
-            if link and not node: self.net_view.set_selected(link); self.cb_link.setCurrentText(link)
+            if link and not node:
+                self.net_view.set_selected(link); self.cb_link.setCurrentText(link)
+                if self.result is not None and link in self.result.link_names:
+                    i = self.result.link_names.index(link); qf = self.result.link_fullflow[i]
+                    self.statusBar().showMessage(f"Channel {link}: peak flow {self.result.max_flow(link):.3f} m³/s" + (f", Q/Qfull {self.result.max_flow(link) / qf:.2f}" if qf else "") + f", max velocity {self.result.max_velocity(link):.2f} m/s")
             elif node: self.net_view.set_selected(None)
             self.net_view.update(); return
         if tool in ("junction", "outfall", "storage"):
@@ -436,9 +446,90 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
             return
         if tool == "catchment":
             self._ensure_model(); self.net_view.poly.append((x, y)); self.net_view.update()
+        if tool == "catchlink": self._catchlink_click(x, y, node, link)
+        if tool == "catchsplit": self._catchsplit_click(x, y)
+
+    def _catch_status(self, cn):
+        from ..core import catchinfo as CI
+        d = CI.info(self.inp, self.rpt_text.toPlainText() if self.result is not None else None, cn)
+        if not d: return
+        R = d["results"]
+        self.statusBar().showMessage(f"Catchment {cn}: area {d['area_ha']:.2f} ha, {d['imperv']:g}% impervious"
+                                     + (f", peak {R['peak']:.2f} m³/s, volume {R['vol_m3']:,.0f} m³ (C = {R['coeff']:.2f})" if R else " (run F5 for discharge)") + "   |   double-click = discharge points")
+        if hasattr(self, "props"): self.props.refresh()
+
+    def _catchlink_click(self, x, y, node, link):
+        """Alat 'Link catchment': klik catchment, lalu klik node / titik saluran tempat air masuk (tanpa dialog)."""
+        from PySide6.QtWidgets import QApplication
+        from ..core import roles as RL
+        nv = self.net_view
+        if getattr(self, "_cl_pick", None) is None:             # langkah 1: pilih catchment
+            c = nv.catch_pick(x, y)
+            if not c: self.statusBar().showMessage("Click a catchment first (inside it or its green dot)"); return
+            self._cl_pick = c; nv.sel_catch = c; nv.pending = nv.catch_conn[c][0]
+            self.statusBar().showMessage(f"{c}: now click the node or channel where its water enters (Shift+click = add another direction)"); nv.update(); return
+        c = self._cl_pick
+        if node: spec = node; what = node
+        elif link:
+            r = RL.nearest_on_channel(self.inp, (x, y))
+            if r is None: return
+            spec = ("link", r[0], float(r[3])); what = f"{r[0]} @ {r[3]:.1f} m"
+        else: self.statusBar().showMessage("Click on a node or on a channel"); return
+        shift = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        old = [o for _, o, _f in RL.catch_targets(self.inp, c)] if shift else []
+        targets = [(o, 1.0) for o in old if o != spec] + [(spec, 1.0)]
+        ok = self._edit(lambda: RL.set_catch_targets(self.inp, c, targets), f"{c} -> {what}" + (f" (+{len(old)} other direction)" if old else ""))
+        if ok:
+            self.statusBar().showMessage(f"{c} now drains to {what}" + (f" and {len(old)} other point(s), equal split" if old else "") + ".  Click the next catchment, or Esc.  Ctrl+Z = undo")
+        self._cl_pick = None; nv.pending = None; nv.sel_catch = c; nv.update()
+
+    def _catchsplit_click(self, x, y):
+        """Alat 'Split catchment': titik A lalu titik B -> garis potong membagi catchment yang terkena jadi dua bagian."""
+        from ..core import roles as RL
+        nv = self.net_view; a = getattr(self, "_cs_a", None)
+        if a is None:
+            self._cs_a = (x, y); nv.pending = (x, y); self.statusBar().showMessage("Cut line: now click point B"); nv.update(); return
+        self._cs_a = None; nv.pending = None; b = (x, y)
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); polys = RL.catchment_polys(self.inp)
+        hit = [n for n in nv.catch_conn if n in polys and any(len(q) >= 3 for q in RL.cut_by_line(polys[n], a, b)) and len(RL.cut_by_line(polys[n], a, b)) == 2]
+        cand = [n for n in hit if RL._pip(mid, polys[n])] or hit
+        if not cand: self.statusBar().showMessage("The cut line does not cross any catchment"); nv.update(); return
+        c = cand[0]
+        res = self._edit(lambda: RL.split_catchment_line(self.inp, c, a, b), f"Split {c}")
+        if res and res is not True: self.statusBar().showMessage(f"{c} split into " + ", ".join(f"{n} ({ar:.2f} ha)" for n, ar in res) + ".  Now link each part with Link catchment.  Ctrl+Z = undo")
+        nv.update()
+
+    def catchment_divide_n(self):
+        """Bagi catchment terpilih jadi N bagian luas sama (garis potong tegak lurus sumbu terpanjang)."""
+        if not self._need_model(): return
+        from PySide6.QtWidgets import QInputDialog
+        from ..core import roles as RL
+        roots = [n for n in self.net_view.catch_conn]
+        if not roots: QMessageBox.information(self, "Catchment", "The model has no catchment."); return
+        cur = self.net_view.sel_catch if self.net_view.sel_catch in roots else roots[0]
+        c, ok = QInputDialog.getItem(self, "Divide catchment", "Catchment:", roots, roots.index(cur), False)
+        if not ok: return
+        n, ok = QInputDialog.getInt(self, "Divide catchment", "Number of equal-area parts:", 2, 2, 20)
+        if not ok: return
+        res = self._edit(lambda: RL.split_catchment_n(self.inp, c, n), f"Divided {c} into {n}")
+        if res and res is not True: self.statusBar().showMessage(f"{c} divided into {len(res)} parts of {res[0][1]:.2f} ha. Now link each part with Link catchment.")
+
+    def reservoir_rain(self):
+        """Tambahkan hujan di permukaan semua reservoir yang belum punya."""
+        if not self._need_model(): return
+        from ..core import reservoir as RV
+        names = [n for n, v in self.nodes.items() if v.kind == "STORAGE" and RV.surface_rain(self.inp, n) is None]
+        if not names: self.statusBar().showMessage("All reservoirs already have rain on their surface"); return
+        done = []
+        def go():
+            for n in names: done.append(RV.add_surface_rain(self.inp, n))
+        self._edit(go, "Rain on reservoir surface added")
+        if done: self.statusBar().showMessage("Added surface-rain subcatchment(s): " + ", ".join(done) + ". Run the simulation again.")
 
     def _tool_finish(self):
         tool = self.net_view.tool
+        if tool == "catchsplit": self._cs_a = None; self.net_view.pending = None; self.net_view.update(); return
+        if tool == "catchlink": self._cl_pick = None; self.net_view.pending = None; self.net_view.update(); return
         if tool in ("link", "move"):
             self.pending_node = None; self.net_view.pending = None; self.net_view.update(); return
         if tool == "catchment" and self.net_view.poly:
@@ -454,7 +545,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
 
     def _tool_cancel(self):
         if getattr(self, "_cal", None): self._calib_cancel(); return
-        self.pending_node = None; self.net_view.pending = None; self.net_view.poly = []; self.net_view.update()
+        self.pending_node = None; self._cl_pick = None; self._cs_a = None; self.net_view.pending = None; self.net_view.poly = []; self.net_view.update()
 
     def _open_item(self, kind, name):
         if self.inp is None: return
@@ -496,6 +587,11 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from ..core import quantities as Q
         res = self._edit(lambda: Q.fit_top(self.inp, self.road, name, mode, extra, value), f"{name}: wall height set to reach the requested top")
         if res and isinstance(res, dict): self.statusBar().showMessage(f"{name}: height {res['depth']:.3f} m, wall top {res['top_up']:.3f} / {res['top_dn']:.3f} m (reference: {res['mode']})")
+
+    def top_table_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .top_table_dialog import TopTableDialog
+        TopTableDialog(self).exec()
 
     def quantities_dialog(self):
         if self.inp is None: self.statusBar().showMessage("No model open"); return

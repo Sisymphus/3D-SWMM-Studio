@@ -63,6 +63,40 @@ def top_report(inp, road, c, nodes):
     return dict(top_up=inv[0] + h, top_dn=inv[1] + h, above_up=inv[0] + h - ru, above_dn=inv[1] + h - rd_, mode=used)
 
 
+def top_options(inp, road, c, nodes, extra=0.15, flat_ref=None):
+    """Elevasi top saluran untuk DUA kasus jalan:
+      flat   = jalan rata: satu elevasi top untuk seluruh saluran (ref + lebihan); tinggi dinding hulu/hilir berbeda karena dasar saluran miring.
+      sloped = jalan miring: top mengikuti profil jalan di ujung hulu & hilir (ref_up/ref_dn + lebihan).
+    flat_ref None -> elevasi jalan tertinggi di kedua ujung (agar top tidak di bawah jalan).  Tinggi penampang (konstan di SWMM) = yang terbesar di kedua ujung."""
+    inv = _inverts(inp, c, nodes)
+    if inv is None: return None
+    ru, rd_, used = ground_at_ends(inp, road, c, nodes, "road")
+    ref = max(ru, rd_) if flat_ref is None else float(flat_ref)
+    ft = ref + extra; su, sd = ru + extra, rd_ + extra
+    return dict(name=c.name, mode=used, inv_up=inv[0], inv_dn=inv[1], ref_up=ru, ref_dn=rd_, cur_h=c.depth, cur_top_up=inv[0] + c.depth, cur_top_dn=inv[1] + c.depth,
+                flat_ref=ref, flat_top=ft, flat_h_up=ft - inv[0], flat_h_dn=ft - inv[1], flat_h=max(ft - inv[0], ft - inv[1]),
+                sloped_top_up=su, sloped_top_dn=sd, sloped_h_up=su - inv[0], sloped_h_dn=sd - inv[1], sloped_h=max(su - inv[0], sd - inv[1]))
+
+
+def top_table(inp, road, extra=0.15, flat_ref=None) -> list[dict]:
+    nodes = inp.nodes(); out = []
+    for c in inp.conduits().values():
+        r = top_options(inp, road, c, nodes, extra, flat_ref)
+        if r: out.append(r)
+    return out
+
+
+TOP_COLS = ["name", "mode", "inv_up", "inv_dn", "ref_up", "ref_dn", "cur_h", "cur_top_up", "cur_top_dn", "flat_top", "flat_h_up", "flat_h_dn", "flat_h",
+            "sloped_top_up", "sloped_top_dn", "sloped_h_up", "sloped_h_dn", "sloped_h"]
+
+
+def top_to_csv(rows, path):
+    import csv
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f); w.writerow(TOP_COLS)
+        for r in rows: w.writerow([f"{r[k]:.3f}" if isinstance(r[k], float) else r[k] for k in TOP_COLS])
+
+
 def link_quantities(inp, road, params: QParams | None = None) -> list[dict]:
     P = params or QParams(); nodes = inp.nodes(); out = []
     for name, c in inp.conduits().items():

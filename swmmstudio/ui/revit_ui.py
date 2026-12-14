@@ -190,6 +190,8 @@ class PropertiesPalette(QWidget):
             if wd is not None: wd.hide(); wd.setParent(None); wd.deleteLater()
         self.fields = {}; w = self.win; self.target = (None, None); nn, ll = w._sel_sets() if hasattr(w, "_sel_sets") else (set(), set())
         r = w.result; self.btn.setVisible(False)
+        if w.inp is not None and not nn and not ll and getattr(w.net_view, "sel_catch", None):
+            self._catch_group(w.net_view.sel_catch); return
         if w.inp is None or (not nn and not ll):
             self.head.setText("Properties — Project")
             if w.inp is not None:
@@ -263,6 +265,36 @@ class PropertiesPalette(QWidget):
             b = QPushButton("+ " + CP.KINDS[k].split(" (")[0]); b.clicked.connect(lambda _=False, k=k: w.component_add(k, host="link" if isl else "node", name=name)); rows.append(("", b))
         self._group("Design components", rows)
 
+    def _catch_group(self, name):
+        """Properties of a clicked catchment: area, parameters, where it drains, and simulated discharge/volume."""
+        from ..core import catchinfo as CI
+        w = self.win; d = CI.info(w.inp, w.rpt_text.toPlainText() if w.result is not None else None, name)
+        if not d: self.head.setText("Properties — Catchment"); return
+        self.head.setText(f"Catchment: {d['name']}")
+        rows = [("Area (ha)", self._ro(f"{d['area_ha']:.4f}  ({d['area_ha'] * 10000:,.0f} m²)"))]
+        if d["poly_ha"] is not None: rows.append(("Polygon area (ha)", self._ro(f"{d['poly_ha']:.4f}")))
+        rows += [("Impervious (%)", self._ro(f"{d['imperv']:g}")), ("Flow width (m)", self._ro(f"{d['width']:.1f}")), ("Slope (%)", self._ro(f"{d['slope']:g}")), ("Rain gage", self._ro(d["gage"]))]
+        self._group("Catchment", rows)
+        self._group("Drains to", [(f"{sub}", self._ro(f"{node}  ({f * 100:.0f}%)")) for sub, node, f in d["targets"]])
+        res = w.result
+        if res is not None:
+            fl = []
+            for sub, node, f in d["targets"]:
+                for lk, c in w.conduits.items():
+                    if (c.from_node == node or c.to_node == node) and lk in res.link_names: fl.append((f"{lk}  ({'out of' if c.from_node == node else 'into'} {node})", self._ro(f"{res.max_flow(lk):.3f} m³/s")))
+            if fl: self._group("Peak flow in the channels at the entry point", fl[:12])
+        R = d["results"]
+        if R:
+            rr = [("Rain (mm)", self._ro(f"{R['precip_mm']:.1f}")), ("Runoff depth (mm)", self._ro(f"{R['runoff_mm']:.1f}")), ("Runoff coefficient", self._ro(f"{R['coeff']:.2f}")),
+                  ("Peak discharge (m³/s)", self._ro(f"{R['peak']:.3f}")), ("Runoff volume (m³)", self._ro(f"{R['vol_m3']:,.0f}"))]
+            if len(d["members"]) > 1: rr += [(f"  {m}", self._ro(f"{p['peak']:.3f} m³/s, {p['vol_m3']:,.0f} m³")) for m, p in R["parts"].items()]
+            self._group("Results (last run)", rr)
+        else: self._group("Results", [("", self._ro("Run the simulation (F5) to see discharge and volume."))])
+        b1 = QPushButton("Link to node / channel…"); b1.clicked.connect(lambda: w._tool("catchlink"))
+        b2 = QPushButton("Split flow by percent…"); b2.clicked.connect(lambda: w.catchment_connect(d["name"]))
+        b3 = QPushButton("Split polygon (cut line)"); b3.clicked.connect(lambda: w._tool("catchsplit"))
+        self._group("Edit", [("", b1), ("", b2), ("", b3)])
+
     def _top_group(self, c):
         """Seperti 'top constraint' di Revit: tinggi bibir dinding = referensi (jalan / rim node / absolut) + lebihan."""
         from ..core import quantities as Q
@@ -273,7 +305,13 @@ class PropertiesPalette(QWidget):
         if rep:
             rows += [("Wall top up / down (m)", self._ro(f"{rep['top_up']:.3f} / {rep['top_dn']:.3f}")),
                      (f"Above {'road' if rep['mode'] == 'road' else 'node rim'} up / down (m)", self._ro(f"{rep['above_up']:+.3f} / {rep['above_dn']:+.3f}"))]
-            if rep["mode"] != "road": rows.append(("", self._ro("(no road placement: rim of end nodes is used)")))
+            if rep["mode"] != "road": rows.append(("", self._ro("(no road placement: node rim used)")))
+        opt = Q.top_options(w.inp, w.road, c, w.nodes, rule[1], rule[2] if rule[0] == "abs" else None)
+        if opt:
+            rows += [("FLAT road: top (m)", self._ro(f"{opt['flat_top']:.3f}")), ("   wall height up / down (m)", self._ro(f"{opt['flat_h_up']:.3f} / {opt['flat_h_dn']:.3f}")),
+                     ("SLOPED road: top up / down (m)", self._ro(f"{opt['sloped_top_up']:.3f} / {opt['sloped_top_dn']:.3f}")), ("   wall height up / down (m)", self._ro(f"{opt['sloped_h_up']:.3f} / {opt['sloped_h_dn']:.3f}"))]
+            b1 = QPushButton("Apply FLAT-road top"); b1.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, "abs", f["top_extra"].value(), opt["flat_ref"]))
+            b2 = QPushButton("Apply SLOPED-road top"); b2.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, "road", f["top_extra"].value(), 0.0)); rows += [("", b1), ("", b2)]
         b = QPushButton("Set wall height to this top"); b.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, f["top_mode"].currentData(), f["top_extra"].value(), f["top_abs"].value())); rows.append(("", b))
         self._group("Top of ditch (above road)", rows)
         for k in ("top_mode", "top_extra", "top_abs"): f.pop(k, None) if False else None
@@ -310,7 +348,7 @@ class RevitUI:
         # Drainage
         d1 = P("Nodes"); d1.big("Junction", "J", T("junction"), "#1565c0"); d1.big("Outfall", "OF", T("outfall"), "#c62828"); d1.big("Reservoir", "R", T("storage"), "#00838f")
         d2 = P("Conveyance"); d2.big("Channel", "→", T("link"), "#1565c0", "Draw channels: click start, then end points")
-        d3 = P("Catchment"); d3.big("Catchment", "▱", T("catchment"), "#2e7d32"); d3.big("Connect\ncatchment", "→●", lambda *_: self.catchment_connect(), "#2e7d32", "Choose the node / channel point where the catchment water first enters the network; split the discharge into several directions (also: double-click the green dot on the map)")
+        d3 = P("Catchment"); d3.big("Catchment", "▱", T("catchment"), "#2e7d32"); d3.big("Link\ncatchment", "→●", T("catchlink"), "#2e7d32", "Click a catchment, then click the node or channel point where its water enters the network (no dialog). Shift+click = add another direction (equal split)"); d3.big("Split\ncatchment", "✂", T("catchsplit"), "#2e7d32", "Cut a catchment polygon into parts: click point A then point B (cut line)"); d3.big("Divide\ninto N…", "÷", lambda *_: self.catchment_divide_n(), "#2e7d32", "Divide a catchment into N equal-area parts"); d3.big("Split flow…", "%", lambda *_: self.catchment_connect(), "#2e7d32", "Dialog: choose targets and the percentage of each direction (also: double-click the green dot on the map)")
         d4 = P("Settings"); d4.big("Defaults", "⚙", self.defaults_dialog, "#5b6b7c"); d4.big("Rainfall", "☂", self.rain_dialog, "#1565c0")
         d5 = P("Structures (manual)"); K_ = lambda k: (lambda *_: self.component_add(k))
         d5.big("Control\nbox", "BK", K_("bak"), "#37474f", "Add a control box (bak kontrol) on a node or on a channel at a station"); d5.big("Drop", "TJ", K_("drop"), "#ef6c00", "Drop structure (terjunan) at the downstream end of a channel")
@@ -322,7 +360,7 @@ class RevitUI:
         d7.big("Catchment\noutlets", "CO", self.catchment_outlets_dialog, "#2e7d32", "Create a CO_ collector junction on the nearest channel for each catchment (no extra pipe)")
         d7.big("Outlet to\nreservoir", "RI", lambda *_: self.set_role_selected("RES_IN"), "#00838f", "Mark the selected junction as an outlet INTO a reservoir (cyan triangle)")
         d7.big("Ordinary\noutlet", "OF", lambda *_: self.set_role_selected("OUTFALL"), "#c62828", "Mark the selected node as an ordinary outlet (outfall)")
-        d7.big("Reservoir\nreport", "RV", self.reservoir_report, "#6a1b9a", "Storage, inflow and outflow of each reservoir from the last run")
+        d7.big("Reservoir\nrain", "☔", lambda *_: self.reservoir_rain(), "#00838f", "Add the rain falling on the reservoir surface (SWMM does not count it unless a surface-rain subcatchment exists)"); d7.big("Reservoir\nreport", "RV", self.reservoir_report, "#6a1b9a", "Storage, inflow and outflow of each reservoir from the last run")
         R.add_tab("Drainage", [d1, d2, d3, d5, d7, d6, d4])
         # Draw (AutoCAD-style 2D drafting) -- tombol memanggil perintah yang sama dengan command line
         C = lambda name: (lambda *_: self.cad_cmd(name))
@@ -372,6 +410,7 @@ class RevitUI:
         a2.big("Clear\ncolors", "✕", lambda: (self._set_legend("links", "none"), self._set_legend("nodes", "none")), "#5b6b7c")
         a3 = P("Reports"); a3.big("Status", "i", self.report_status, "#00838f"); a3.big("Time\nseries", "∿", self.graph_series, "#00838f"); a3.big("Profile", "⌒", self.graph_profile, "#00838f"); a3.big("Table", "▦", self.table_by_variable, "#00838f"); a3.big("Statistics", "Σ", self.report_stats, "#00838f")
         a4 = P("Quantities"); a4.big("Volumes /\ntop of ditch", "m³", self.quantities_dialog, "#ef6c00", "Concrete, excavation, backfill, formwork per channel + set wall top above road for all channels")
+        a4.big("Top elevation\nflat / sloped", "⇅", self.top_table_dialog, "#ef6c00", "Top elevation of every channel: flat road (one level) and sloped road (follows the road); apply to all channels")
         R.add_tab("Analyze", [a1, a2, a3, a4])
         # Animate
         n1 = P("Player"); n1.big("Play /\nPause", "▶", self.anim_toggle, "#2e7d32", "F6"); n1.big("Step\nback", "◀", lambda: self.anim_step(-1), "#5b6b7c"); n1.big("Step\nforward", "▶|", lambda: self.anim_step(1), "#5b6b7c"); n1.big("Rewind", "⏮", lambda: self.anim_goto(0), "#5b6b7c")

@@ -89,7 +89,7 @@ class SwmmMenus:
         act(m, "Full Extent", self._full_extent, "Ctrl+0"); m.addSeparator()
         act(m, "Query…", self.query_map); m.addSeparator()
         ob = m.addMenu("Objects")
-        for k, lab in (("subcatch", "Subcatchments"), ("nodes", "Nodes"), ("links", "Links"), ("labels", "Labels"), ("backdrop", "Backdrop"), ("roads", "Road centerlines")):
+        for k, lab in (("subcatch", "Subcatchments"), ("nodes", "Nodes"), ("links", "Links"), ("labels", "Labels"), ("qlabels", "Peak flow labels (m³/s)"), ("backdrop", "Backdrop"), ("roads", "Road centerlines")):
             act(ob, lab, lambda on, k=k: (self.net_view.show.__setitem__(k, on), self.net_view.update()), checkable=True, checked=True)
         lg = m.addMenu("Legends")
         self._legend_actions = {}
@@ -109,7 +109,7 @@ class SwmmMenus:
         act(m, "Summary…", self.project_summary); act(m, "Details…", self.project_details)
         act(m, "Defaults…", self.defaults_dialog); act(m, "Simulation Options…", self.sim_options); act(m, "Design Rainfall…", self.rain_dialog)
         ao = m.addMenu("Add Object")
-        for key, lab in (("junction", "Junction"), ("outfall", "Outfall"), ("storage", "Storage Unit (reservoir)"), ("link", "Conduit (draw channels)"), ("catchment", "Subcatchment")):
+        for key, lab in (("junction", "Junction"), ("outfall", "Outfall"), ("storage", "Storage Unit (reservoir)"), ("link", "Conduit (draw channels)"), ("catchment", "Subcatchment"), ("catchlink", "Link catchment to node / channel"), ("catchsplit", "Split catchment (cut line)")):
             act(ao, lab, lambda _=False, k=key: self._tool(k))
         m.addSeparator(); act(m, "Run Simulation", self.run, "F5")
         # ---- Report
@@ -312,6 +312,7 @@ class SwmmMenus:
     def _apply_legends(self):
         v, r = self.net_view, self.result; v.link_color, v.node_color, v.legend = {}, {}, None
         v.link_rgb, v.node_flood, v.legend_box = {}, {}, None
+        v.link_q = {n: r.max_flow(n) for n in r.link_names} if r is not None else {}
         if r is not None and (self.legend_links == "problems" or self.legend_nodes == "problems") and getattr(self, "problems", None):
             from ..core import problems as PR
             npr, lpr = self.problems

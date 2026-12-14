@@ -170,3 +170,17 @@ Cara build `.exe`: tab **Actions → Build Windows → Run workflow**.
 - **Keyboard.** Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z), **Esc** = back to Select (press again to clear the selection), every ribbon button has a key shown in
   its tooltip (S select, M move, J junction, L channel, C catchment, K connect catchment, W problems map, Shift/Ctrl+Shift combos for the rest),
   and **Ctrl+Shift+P** (or Ctrl+/) opens the searchable list of all commands and shortcuts. Letters work on the 2D Network tab only, never while typing in a field.
+
+
+## Link catchment (click to connect)
+Choose the **Link catchment** tool (Drainage tab, or Edit bar). Click a catchment (inside it or its green dot), then click the node or a point on a channel where its water enters. Shift+click adds another direction (equal split). Esc / right-click cancels. For custom percentages use **Split flow…**.
+
+
+## Divide catchments, reservoir surface rain, inflow breakdown
+- **Split catchment** (Drainage tab, Shift+S): click point A then B; the line A-B (extended) cuts the catchment under it in two. **Divide into N…** (Shift+D) makes N equal-area parts. Each part becomes its own catchment (`<name>`, `<name>_P2`, …), area from its polygon, width proportional to area. Link each part with **Link catchment**. Concave polygons are cut simply; check the result on the map.
+- **Rain on the reservoir surface.** SWMM does NOT count rain falling on a storage node by itself; the model counts it with a subcatchment `S_<reservoir>` (area = surface area, 100% impervious, outlet = reservoir). **Reservoir rain** (Shift+R) adds it where missing.
+- The reservoir report shows the inflow breakdown from the SWMM report: total, from channels, and direct runoff per subcatchment. Evaporation and bed exfiltration are not modelled.
+
+
+## Click a catchment, flow in channels
+Click a catchment (inside it or on its green dot): the Properties palette shows area, impervious %, where it drains, and after a run the rainfall, runoff depth/coefficient, **peak discharge** and volume, plus the peak flow of the channels at its entry point. After a run every channel is labelled with its peak flow (View → Objects → Peak flow labels); clicking a channel shows peak flow, Q/Qfull and velocity in the status bar.
