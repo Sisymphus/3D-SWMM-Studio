@@ -291,7 +291,7 @@ class RevitUI:
         p1 = P("Select"); p1.big("Select", "↖", T("select"), tip="Select / double-click to edit"); p1.big("Region", "▭", T("region"), tip="Drag a rectangle to select"); p1.big("Pan", "✋", T("pan"))
         p2 = P("Modify"); p2.big("Properties", "P", self.props_selected, "#5b6b7c"); p2.big("Move", "✥", T("move"), "#2e7d32"); p2.big("Delete", "✕", T("delete"), "#c62828"); p2.big("Reverse", "⇄", self.reverse_selected, "#5b6b7c")
         p3 = P("Group"); p3.big("Select all", "∀", self.select_all, "#5b6b7c"); p3.big("Group edit", "GE", self.group_edit, "#2e7d32"); p3.big("Group delete", "GD", self.group_delete, "#c62828")
-        p4 = P("History"); p4.stack([("Undo", "↶", self.undo, "#5b6b7c"), ("Redo", "↷", self.redo, "#5b6b7c"), ("Copy map", "C", self.copy_map, "#5b6b7c")])
+        p4 = P("History"); p4.stack([("Undo", "↶", self.undo, "#5b6b7c"), ("Redo", "↷", self.redo, "#5b6b7c"), ("History", "≡", self.history_menu, "#5b6b7c"), ("Copy map", "C", self.copy_map, "#5b6b7c")])
         R.add_tab("Modify", [p1, p2, p3, p4])
         # Drainage
         d1 = P("Nodes"); d1.big("Junction", "J", T("junction"), "#1565c0"); d1.big("Outfall", "OF", T("outfall"), "#c62828"); d1.big("Reservoir", "R", T("storage"), "#00838f")
@@ -304,7 +304,12 @@ class RevitUI:
         d5.big("Inlet /\ngrating", "IN", K_("inlet"), "#00838f", "Street inlet with grating on a node"); d5.big("Manage\ncomponents", "≣", lambda *_: self.components_manager(), "#5b6b7c", "List / edit / delete all components, schedule + quantities")
         d6 = P("Automatic design"); d6.big("Auto-\ndesign", "AD", self.auto_design_dialog, "#2e7d32", "Connect dead ends, fix slopes, size sections, add drops/steps/control boxes; the result stays editable")
         d6.big("Auto-build\nfrom CAD", "CAD", self.import_cad, "#6a1b9a", "Import a DXF: nodes, channels and catchments are built automatically")
-        R.add_tab("Drainage", [d1, d2, d3, d5, d6, d4])
+        d7 = P("Outlets & reservoir")
+        d7.big("Catchment\noutlets", "CO", self.catchment_outlets_dialog, "#2e7d32", "Create a CO_ collector junction on the nearest channel for each catchment (no extra pipe)")
+        d7.big("Outlet to\nreservoir", "RI", lambda *_: self.set_role_selected("RES_IN"), "#00838f", "Mark the selected junction as an outlet INTO a reservoir (cyan triangle)")
+        d7.big("Ordinary\noutlet", "OF", lambda *_: self.set_role_selected("OUTFALL"), "#c62828", "Mark the selected node as an ordinary outlet (outfall)")
+        d7.big("Reservoir\nreport", "RV", self.reservoir_report, "#6a1b9a", "Storage, inflow and outflow of each reservoir from the last run")
+        R.add_tab("Drainage", [d1, d2, d3, d5, d7, d6, d4])
         # Draw (AutoCAD-style 2D drafting) -- tombol memanggil perintah yang sama dengan command line
         C = lambda name: (lambda *_: self.cad_cmd(name))
         def S(items): return [(t, g, C(cmd), col) for (t, g, cmd, col) in items]

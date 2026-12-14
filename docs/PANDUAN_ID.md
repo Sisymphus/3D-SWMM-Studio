@@ -135,3 +135,15 @@ Tab 3D sekarang memakai renderer OpenGL (shading halus, bayangan matahari, anti-
 - **Manage components**: daftar semua komponen, edit, hapus, export CSV (tabel + volume beton/galian/urugan/bekisting). Volume komponen juga muncul di *Analyze → Volumes*.
 - **Fungsi otomatis tetap ada**: *Auto-build from CAD* (import DXF jadi node/saluran/catchment) dan *Auto-design* (sambung node buntu, perbaiki slope, ukur penampang, terjunan/tangga, bak kontrol). Hasil auto-design dijadikan komponen biasa yang bisa lu ubah/hapus. Komponen manual dipertahankan; kalau auto-design mengatur ulang terjunan/tangga pada saluran yang sama, hasil otomatis yang menang (komponen manual itu dibuang dan dilaporkan).
 - Semua perubahan ikut Undo/Redo dan disimpan di `<model>.road.json`. Volume = hitungan awal, bukan BQ final.
+
+## Buangan catchment, reservoir, dan Undo/Redo
+
+- **Buangan catchment tanpa saluran bantu.** `Drainage → Outlets & reservoir → Catchment outlets` (atau saat impor CAD, default aktif)
+  menyisipkan junction bernama `CO_<catchment>` **tepat di saluran terdekat** (saluran dipecah jadi dua) lalu catchment membuang ke sana.
+  Fungsinya menampung seluruh debit catchment itu. Catchment yang membuang langsung ke reservoir tetap memakai reservoir sebagai outlet.
+- **Jenis node dibedakan** (disimpan di `[TAGS]` sebagai `ROLE_*`): belah ketupat hijau = buangan catchment, segitiga cyan = *outlet ke reservoir*,
+  segitiga ungu = titik keluar reservoir, kotak merah = *outlet biasa* (outfall), kotak biru = reservoir.
+- **Neraca reservoir.** Tombol `Reservoir report` (setelah simulasi): debit masuk, debit keluar, volume tampungan, dan kedalaman per waktu.
+  Qmasuk dihitung dari neraca massa (Qmasuk = Qkeluar + dV/dt), jadi sudah termasuk catchment yang membuang langsung ke reservoir.
+- **Undo/Redo.** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z; tiap aksi berlabel; `Edit → Undo history…` untuk mundur ke langkah mana pun. Termasuk impor CAD yang
+  menimpa model. Tab Drawing (CAD 2D) punya undo sendiri.

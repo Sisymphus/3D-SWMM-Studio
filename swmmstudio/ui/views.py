@@ -186,6 +186,11 @@ class NetworkView(QWidget):
                     a, b = self.nodes[r[1]], self.nodes[r[2]]
                     self.links[r[0]] = [(a[0], a[1])] + vert.get(r[0], []) + [(b[0], b[1])]
                     self.kinds[r[0]] = kind
+        try:
+            from ..core import roles as _RL
+            self.roles = _RL.all_roles(inp)
+        except Exception:
+            self.roles = {}
         self.node_info = {}
         for r in inp.rows("STORAGE"):
             try: self.node_info[r[0]] = f"bed {float(r[1]):.2f} / TWL {float(r[1]) + float(r[2]):.2f}"
@@ -412,9 +417,16 @@ class NetworkView(QWidget):
                 p.setBrush(QColor(40, 100, 200)); p.setPen(QPen(Qt.white, 1.5)); p.drawRoundedRect(QRectF(c.x() - 8, c.y() - 8, 16, 16), 3, 3)
             elif kind == "OUTFALL":
                 p.setBrush(QColor(200, 50, 50)); p.setPen(QPen(Qt.white, 1)); p.drawRect(QRectF(c.x() - 6, c.y() - 6, 12, 12))
+            elif getattr(self, "roles", {}).get(name) == "CATCH_OUT":      # junction buangan catchment: belah ketupat hijau
+                R_ = self.node_r + 3; p.setBrush(QColor(46, 160, 80)); p.setPen(QPen(Qt.white, 1.2))
+                p.drawPolygon(QPolygonF([QPointF(c.x(), c.y() - R_), QPointF(c.x() + R_, c.y()), QPointF(c.x(), c.y() + R_), QPointF(c.x() - R_, c.y())]))
+            elif getattr(self, "roles", {}).get(name) in ("RES_IN", "RES_OUT"):   # titik masuk (segitiga cyan) / keluar (segitiga ungu) reservoir
+                R_ = self.node_r + 4; up = self.roles[name] == "RES_IN"
+                p.setBrush(QColor(0, 150, 170) if up else QColor(140, 70, 190)); p.setPen(QPen(Qt.white, 1.2))
+                p.drawPolygon(QPolygonF([QPointF(c.x(), c.y() + R_ if up else c.y() - R_), QPointF(c.x() - R_, c.y() - R_ if up else c.y() + R_), QPointF(c.x() + R_, c.y() - R_ if up else c.y() + R_)]))
             else:
                 p.setBrush(_ramp(self.node_color[name]) if name in self.node_color else QColor(255, 255, 255)); p.setPen(QPen(QColor(30, 60, 120), 2)); p.drawEllipse(c, self.node_r, self.node_r)
-            if self.show["labels"] and (self.s >= self.s0 * 2.5 or kind in ("OUTFALL", "STORAGE")):   # label node muncul saat di-zoom
+            if self.show["labels"] and (self.s >= self.s0 * 2.5 or kind in ("OUTFALL", "STORAGE") or getattr(self, "roles", {}).get(name) in ("CATCH_OUT", "RES_IN", "RES_OUT")):   # label node muncul saat di-zoom
                 p.setPen(QColor(40, 40, 40)); p.setFont(QFont("Sans", 8, QFont.Bold)); p.drawText(c + QPointF(8, 14), name)
                 if kind == "STORAGE" and name in self.node_info: p.setFont(QFont("Sans", 8)); p.setPen(QColor(20, 70, 160)); p.drawText(c + QPointF(8, 27), self.node_info[name])
         p.setPen(QColor(110, 110, 110)); p.setFont(QFont("Sans", 8))

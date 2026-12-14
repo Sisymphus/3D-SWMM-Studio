@@ -142,3 +142,18 @@ The EPA SWMM engine and help files are public domain (U.S. EPA).
 SWMM Studio adalah aplikasi desktop desain drainase di atas solver EPA SWMM 5.2.4 dengan tampilan ala Revit: gambar/impor
 jaringan saluran, simulasi, cek model, laporan, dan ekspor ke BIM (IFC). Panduan lengkap: [docs/PANDUAN_ID.md](docs/PANDUAN_ID.md).
 Cara build `.exe`: tab **Actions → Build Windows → Run workflow**.
+
+## Catchment outlets, reservoir and undo
+
+- **Catchment outlets (no extra pipes).** `Drainage → Outlets & reservoir → Catchment outlets` (or the CAD import, on by default)
+  inserts a junction named `CO_<catchment>` **on the nearest channel** (the channel is split in two) and points the catchment at it.
+  The junction simply collects the whole discharge of that catchment. A catchment that drains straight into a reservoir keeps the
+  reservoir as its outlet.
+- **Node types are told apart** (stored in `[TAGS]` as `ROLE_*`, so they survive in the .inp): green diamond = catchment outlet,
+  cyan triangle = *outlet to reservoir* (inflow point), purple triangle = reservoir release point, red square = *ordinary outlet* (outfall),
+  blue square = reservoir. Mark a node by hand with the ribbon buttons or `Project` menu.
+- **Reservoir water balance.** `Reservoir report` (after a run) shows Qin, Qout, stored volume and depth over time for each reservoir.
+  Qin is derived from mass balance (Qin = Qout + dV/dt), so it includes catchments draining directly into the reservoir.
+- **Undo / Redo.** Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; every action is labelled in the status bar; `Edit → Undo history…` (or the ribbon *History*
+  button) rolls back to any earlier step. Covers edits, components, auto-design, catchment outlets and a CAD import that replaces the model.
+  The Drawing (2D CAD) tab has its own separate undo.

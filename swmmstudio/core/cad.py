@@ -66,6 +66,7 @@ class CadOptions:
     outlet_mode: str = "CONDUIT"     # outlet reservoir: "CONDUIT" (pipa langsung) atau "ORIFICE" (lubang pengatur)
     orifice_dia: float = 0.3         # diameter orifice outlet (m)
     orifice_cd: float = 0.65
+    catch_collectors: bool = True    # buangan catchment -> junction CO_<catchment> yang disisipkan di saluran terdekat (tanpa pipa bantu)
 
 
 @dataclass
@@ -692,7 +693,7 @@ def read_cad(path: str, roles: dict, opts: CadOptions | None = None) -> CadResul
 # ---------------------------------------------------------------------------------------------
 _CLEAR = ["JUNCTIONS", "OUTFALLS", "DIVIDERS", "STORAGE", "CONDUITS", "PUMPS", "ORIFICES", "WEIRS", "OUTLETS",
           "XSECTIONS", "LOSSES", "SUBCATCHMENTS", "SUBAREAS", "INFILTRATION", "COORDINATES", "VERTICES",
-          "POLYGONS", "INFLOWS", "DWF"]
+          "POLYGONS", "INFLOWS", "DWF", "TAGS"]
 _ORDER = ["TITLE", "OPTIONS", "RAINGAGES", "SUBCATCHMENTS", "SUBAREAS", "INFILTRATION", "JUNCTIONS", "OUTFALLS",
           "STORAGE", "CONDUITS", "ORIFICES", "WEIRS", "XSECTIONS", "TIMESERIES", "REPORT", "COORDINATES", "VERTICES", "POLYGONS"]
 
@@ -767,6 +768,15 @@ def to_inp(res: CadResult, base: InpModel | None = None, title: str = "Diimpor d
         m.set_rows("SUBAREAS", [[s, 0.013, 0.15, 1.5, 5, 25, "OUTLET"] for s in res.catchments])
         m.set_rows("INFILTRATION", [[s, 50, 5, 4, 7, 0] for s in res.catchments])
         m.set_rows("POLYGONS", [[s, f"{x:.3f}", f"{y:.3f}"] for s, d in res.catchments.items() for x, y in d["poly"]])
+    if res.catchments and getattr(o, "catch_collectors", True):
+        from . import roles as _RL
+        out = _RL.make_all_catchment_outlets(m)
+        bad = [f"{s}: {d['error']}" for s, d in out if "error" in d]
+        res.warnings.append(f"{len(out) - len(bad)} catchments discharge into CO_ collector junctions on the nearest channel (no extra pipes)."
+                            + (" Not connected: " + "; ".join(bad) if bad else ""))
+    if m.nodes():
+        from . import roles as _RL
+        _RL.classify_nodes(m)
     # urutan section kanonik (yang tak dikenal tetap di belakang)
     ordered = {k: m.sections[k] for k in _ORDER if k in m.sections}
     ordered.update({k: v for k, v in m.sections.items() if k not in ordered})

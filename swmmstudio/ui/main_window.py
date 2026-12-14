@@ -196,6 +196,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         """Read CAD -> SWMM model + road data; save next to the CAD file (or over the active .inp when replacing)."""
         res = read_cad(path, roles, opts)
         base = self.inp if (replace and self.inp) else None
+        pre = self._snap() if base is not None else None
         inp = to_inp(res, base, title="Imported from " + os.path.basename(path))
         out = self.inp_path if (base is not None and self.inp_path) else path.rsplit(".", 1)[0] + ".inp"
         inp.save(out)
@@ -209,6 +210,8 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
             road.save(out.rsplit(".", 1)[0] + ".road.json")
         self._adopt(inp, out)
         self.road = road
+        if pre is not None:   # impor yang menimpa model aktif bisa di-undo
+            self.undo_stack.append(("CAD import (replace)", pre))
         self.net_view.set_model(inp, road, self.site)
         self._refresh_road()
         self.tabs.setCurrentIndex(0)
@@ -296,7 +299,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
             out = fn()
         except (edit.EditError, ValueError, KeyError) as e:
             self._unsnap(snap); self.statusBar().showMessage(f"Edit failed: {e}"); return None
-        self.undo_stack.append(snap); self.undo_stack = self.undo_stack[-100:]; self.redo_stack.clear()
+        self.undo_stack.append((msg or "edit", snap)); self.undo_stack = self.undo_stack[-100:]; self.redo_stack.clear()
         self.dirty = True; self._after_edit()
         if msg: self.statusBar().showMessage(msg)
         return out if out is not None else True
@@ -304,10 +307,14 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
     def _snap(self):
         """Snapshot undo = model SWMM + daftar komponen desain."""
         from ..core import components as CP
-        return (edit.snapshot(self.inp), CP.snapshot(self.road.components))
+        import copy
+        r = self.road
+        return (edit.snapshot(self.inp), CP.snapshot(r.components), copy.deepcopy((r.roads, r.placements, r.top_rules)))
 
     def _unsnap(self, s):
+        import copy
         edit.restore(self.inp, s[0]); self.road.components = s[1]
+        if len(s) > 2: self.road.roads, self.road.placements, self.road.top_rules = copy.deepcopy(s[2])
 
     def _after_edit(self):
         from ..core import components as _CP
@@ -330,14 +337,34 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         self._title(); self._refresh_status_buttons()
 
     def undo(self):
-        if not self.undo_stack or self.inp is None: return
-        self.redo_stack.append(self._snap()); self._unsnap(self.undo_stack.pop())
-        self.dirty = True; self._after_edit(); self.statusBar().showMessage("Undo")
+        if self.inp is None or not self.undo_stack:
+            self.statusBar().showMessage("Nothing to undo"); return
+        label, snap = self.undo_stack.pop()
+        self.redo_stack.append((label, self._snap())); self._unsnap(snap)
+        self.dirty = True; self._after_edit(); self.statusBar().showMessage(f"Undo: {label}   ({len(self.undo_stack)} more)")
 
     def redo(self):
-        if not self.redo_stack or self.inp is None: return
-        self.undo_stack.append(self._snap()); self._unsnap(self.redo_stack.pop())
-        self.dirty = True; self._after_edit(); self.statusBar().showMessage("Redo")
+        if self.inp is None or not self.redo_stack:
+            self.statusBar().showMessage("Nothing to redo"); return
+        label, snap = self.redo_stack.pop()
+        self.undo_stack.append((label, self._snap())); self._unsnap(snap)
+        self.dirty = True; self._after_edit(); self.statusBar().showMessage(f"Redo: {label}   ({len(self.redo_stack)} more)")
+
+    def undo_label(self): return self.undo_stack[-1][0] if self.undo_stack else ""
+    def redo_label(self): return self.redo_stack[-1][0] if self.redo_stack else ""
+
+    def history_menu(self):
+        """Popup riwayat: klik satu entri = undo sampai titik itu."""
+        from PySide6.QtWidgets import QMenu
+        from PySide6.QtGui import QCursor
+        if not self.undo_stack: self.statusBar().showMessage("History is empty"); return
+        m = QMenu(self)
+        n = len(self.undo_stack)
+        for k in range(n - 1, max(n - 25, -1), -1):
+            a = m.addAction(f"{k + 1}. {self.undo_stack[k][0]}"); a.setData(n - k)
+        a = m.exec(QCursor.pos())
+        if a:
+            for _ in range(int(a.data())): self.undo()
 
     def _guess_invert(self, x, y):
         """Invert awal node baru = invert node terdekat (supaya tidak melompat jauh)."""
@@ -511,6 +538,31 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         if not self._need_model(): return
         from .components_dialog import ComponentManager
         ComponentManager(self, focus).exec()
+
+    def catchment_outlets_dialog(self):
+        if not self._need_model(): return
+        from .outlets_dialog import CatchmentOutletDialog
+        CatchmentOutletDialog(self).exec()
+
+    def reservoir_report(self):
+        if not self._need_model(): return
+        if not any(n.kind == "STORAGE" for n in self.nodes.values()):
+            QMessageBox.information(self, "Reservoir", "The model has no reservoir (storage node)."); return
+        if self.result is None:
+            self.run()
+            if self.result is None: return
+        from .outlets_dialog import ReservoirReport
+        ReservoirReport(self).exec()
+
+    def set_role_selected(self, role):
+        from ..core import roles as RL
+        k, n = self._selected()
+        if k != "node": self.statusBar().showMessage("Select a node first"); return
+        def go():
+            if role == "OUTFALL" and edit.node_kind(self.inp, n) != "OUTFALL": edit.convert_node(self.inp, n, "OUTFALL")
+            if role == "RES_IN" and edit.node_kind(self.inp, n) != "JUNCTION": raise edit.EditError("only a junction can be an inflow point")
+            RL.set_role(self.inp, n, role)
+        self._edit(go, f"{n}: {RL.LABEL.get(role, role)}")
 
     def auto_design_dialog(self):
         if not self._need_model(): return

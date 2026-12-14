@@ -72,7 +72,7 @@ class SwmmMenus:
         act(m, "Exit", self.close, "Alt+F4")
         # ---- Edit
         m = mb.addMenu("&Edit")
-        act(m, "Undo", self.undo, "Ctrl+Z"); act(m, "Redo", self.redo, "Ctrl+Y"); m.addSeparator()
+        act(m, "Undo", self.undo, "Ctrl+Z"); act(m, "Redo", self.redo, "Ctrl+Y"); act(m, "Redo (alt)", self.redo, "Ctrl+Shift+Z"); act(m, "Undo history…", self.history_menu); m.addSeparator()
         act(m, "Copy map to clipboard", self.copy_map, "Ctrl+C"); m.addSeparator()
         act(m, "Select Object", lambda: self._tool("select")); act(m, "Select Region", lambda: self._tool("region")); act(m, "Select All", self.select_all, "Ctrl+A")
         act(m, "Find Object…", self.find_object, "Ctrl+F"); m.addSeparator()
@@ -102,6 +102,8 @@ class SwmmMenus:
         act(tb, "Edit toolbar", lambda on: self.net_panel.box_edit.setVisible(on), checkable=True, checked=True)
         # ---- Project
         m = mb.addMenu("&Project")
+        act(m, "Catchment outlets (CO_ junctions)…", self.catchment_outlets_dialog); act(m, "Reservoir water balance…", self.reservoir_report)
+        act(m, "Mark selected node: outlet to reservoir", lambda: self.set_role_selected("RES_IN")); act(m, "Mark selected node: ordinary outlet", lambda: self.set_role_selected("OUTFALL")); m.addSeparator()
         act(m, "Summary…", self.project_summary); act(m, "Details…", self.project_details)
         act(m, "Defaults…", self.defaults_dialog); act(m, "Simulation Options…", self.sim_options); act(m, "Design Rainfall…", self.rain_dialog)
         ao = m.addMenu("Add Object")
