@@ -1,0 +1,4 @@
+{"min_cover":0.6,"min_freeboard":0.15,
+ "roads":[{"name":"Jl. Utama","profile":[[0,10.9],[100,10.3],[200,9.7]],"half_width_left":3.5,"half_width_right":3.5,"cross_slope":0.02,"shoulder_width":1.0,"shoulder_slope":0.04,"outer_slope":0.0,"curb_height":0.0}],
+ "placements":[{"link":"C1","road":"Jl. Utama","sta_up":0,"sta_down":100,"side":"R","offset":4.5},
+               {"link":"C2","road":"Jl. Utama","sta_up":100,"sta_down":200,"side":"R","offset":4.5}]}

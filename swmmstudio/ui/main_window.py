@@ -1,0 +1,597 @@
+from __future__ import annotations
+import os, tempfile
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (QMainWindow, QTabWidget, QTableWidget, QTableWidgetItem, QPlainTextEdit,
+                               QFileDialog, QMessageBox, QDialog, QWidget, QVBoxLayout, QHBoxLayout, QComboBox,
+                               QLabel, QSlider, QApplication, QSplitter, QHeaderView, QDialog)
+from ..core.inp import InpModel
+from ..core.runner import Swmm, SwmmError, SimResult
+from ..core.rpt import read_rpt, errors_and_warnings
+from ..core.road import RoadProject, evaluate_section, longitudinal_profile
+from ..core.cad import read_cad, to_inp, to_road_project, CadError, save_site, load_site
+from ..core.dxf_export import export_dxf
+from ..core import model_audit, cad_check, plan_inf
+from .views import SectionView, ProfileView, NetworkView, NetworkPanel
+from .cad_dialog import ImportCadDialog, ExportDxfDialog
+from .edit_dialogs import NodeDialog, LinkDialog, CatchmentDialog, RainDialog, DefaultsDialog
+from ..core import edit
+from .swmm_menus import SwmmMenus
+from .revit_ui import RevitUI
+from .backdrops import BackdropActions
+from .anim import AnimActions
+from .bim_actions import BimActions
+
+
+STAT_EN = {"saluran": "channels", "pelimpah": "spillways", "orifice": "orifices", "node": "nodes", "reservoir": "reservoirs", "catchment": "catchments", "jalan": "roads", "potongan": "sections"}
+LEVEL_EN = {"tinggi": "High", "sedang": "Medium", "rendah": "Low"}
+
+
+def _table(headers):
+    t = QTableWidget(0, len(headers)); t.setHorizontalHeaderLabels(headers)
+    t.setEditTriggers(QTableWidget.NoEditTriggers); t.setAlternatingRowColors(True)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); return t
+
+
+def _fill(t: QTableWidget, rows):
+    t.setRowCount(len(rows))
+    for i, r in enumerate(rows):
+        for j, v in enumerate(r):
+            it = QTableWidgetItem(f"{v:.3f}" if isinstance(v, float) else str(v))
+            if j: it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(i, j, it)
+
+
+from .cad_actions import CadActions
+
+
+class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenus, RevitUI, BimActions):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("SWMM Studio")
+        self.inp: InpModel | None = None; self.inp_path = ""
+        self.nodes = {}; self.conduits = {}
+        self.road = RoadProject(); self.result: SimResult | None = None; self.site: dict = {}
+        self.swmm = None
+        self.undo_stack, self.redo_stack, self.dirty = [], [], False
+        self.defaults = dict(shape="RECT_OPEN", depth=0.8, width=0.8, n=0.015, jdepth=1.0, slope=0.003, sdepth=2.0, sarea=500.0)
+        self.pending_node = None
+
+        self.tabs = QTabWidget(); self.setCentralWidget(self.tabs)
+        self.t_nodes = _table(["Node", "Type", "Invert / bed (m)", "Max depth (m)", "Top / TWL (m)", "X", "Y"])
+        self.t_links = _table(["Conduit", "From", "To", "Length (m)", "n", "Shape", "Height (m)", "Width (m)", "Slope (%)"])
+        self.t_res_n = _table(["Node", "Max depth (m)", "Max HGL (m)", "Max overflow"])
+        self.t_res_l = _table(["Link", "Q max", "Q full", "Q/Qfull", "Max V (m/s)"])
+        res = QSplitter(Qt.Vertical); res.addWidget(self.t_res_n); res.addWidget(self.t_res_l)
+        self.rpt_text = QPlainTextEdit(); self.rpt_text.setReadOnly(True)
+        self.rpt_text.setStyleSheet("font-family: monospace;")
+        self.net_view = NetworkView(); self.net_panel = NetworkPanel(self.net_view)
+        self.lbl_xy = QLabel("X=—  Y=—"); self.statusBar().addPermanentWidget(self.lbl_xy)
+        self.net_view.tool_click.connect(self._tool_click); self.net_view.tool_finish.connect(self._tool_finish)
+        self.net_view.tool_cancel.connect(self._tool_cancel); self.net_view.item_open.connect(self._open_item)
+        self.net_view.delete_key.connect(self.delete_selected)
+        from .view3d import View3D
+        self.view3d = View3D(self)
+        self.net_view.set_model(InpModel(), None, None)  # blank canvas
+        self.net_view.cursor_moved.connect(lambda x, y, s: self.lbl_xy.setText(f"X={x:.3f}  Y={y:.3f}" + (f"  [{s}]" if s else "")))
+        for w, n in ((self.net_panel, "2D Network"), (self.t_nodes, "Node"), (self.t_links, "Link"), (res, "Results"), (self.rpt_text, "Report (.rpt)")):
+            self.tabs.addTab(w, n)
+        self._build_road_tab(); self._build_audit_tab(); self.tabs.addTab(self.view3d, "3D View"); self.build_cad_tab()
+        self.t_nodes.cellDoubleClicked.connect(lambda r, c: self._open_item("node", self.t_nodes.item(r, 0).text()))
+        self.t_links.cellDoubleClicked.connect(lambda r, c: self._open_item("link", self.t_links.item(r, 0).text()))
+        self.statusBar().showMessage("New model (Ctrl+N), open an .inp (Ctrl+O), or import CAD (Ctrl+I). Use the Edit toolbar on the 2D Network tab to draw.")
+        self.build_swmm_menus(); self.build_revit_ui()
+
+    # ------------------------------------------------------------------ cek model
+    def _build_audit_tab(self):
+        w = QWidget(); lay = QVBoxLayout(w); bar = QHBoxLayout()
+        from PySide6.QtWidgets import QPushButton, QCheckBox
+        b1 = QPushButton("Check model (Ctrl+K)"); b2 = QPushButton("Check CAD input (DXF)…"); b3 = QPushButton("Export list (.csv)…")
+        self.chk_res = QCheckBox("include simulation results"); self.chk_res.setChecked(True)
+        b1.clicked.connect(self.run_audit); b2.clicked.connect(self.run_cad_check); b3.clicked.connect(self.export_audit)
+        for x in (b1, b2, b3, self.chk_res): bar.addWidget(x)
+        bar.addStretch(); lay.addLayout(bar)
+        self.t_audit = _table(["Severity", "Code", "Object", "X", "Y", "Detail", "Suggestion"]); self.t_audit.cellDoubleClicked.connect(self._audit_focus)
+        lay.addWidget(self.t_audit); self.audit_rows = []; self.tabs.addTab(w, "Model check")
+        a = QAction("Check model", self); a.setShortcut("Ctrl+K"); a.triggered.connect(self.run_audit); self.addAction(a)
+
+    def _show_audit(self, items, label):
+        self.audit_rows = items
+        _fill(self.t_audit, [(LEVEL_EN.get(r["tingkat"], r["tingkat"]), r["kode"], r["objek"], r["x"], r["y"], r["detail"], r["saran"]) for r in items])
+        from collections import Counter
+        c = Counter(r["tingkat"] for r in items)
+        self.statusBar().showMessage(f"{label}: {len(items)} findings (high {c['tinggi']}, medium {c['sedang']}, low {c['rendah']})")
+        self.tabs.setCurrentWidget(self.t_audit.parentWidget())
+
+    def run_audit(self):
+        if not self.inp: QMessageBox.information(self, "SWMM Studio", "Open an .inp file first."); return
+        res = self.result if self.chk_res.isChecked() else None
+        self._show_audit(model_audit.audit(self.inp, res), "Model check")
+
+    def run_cad_check(self):
+        if not self.inp: QMessageBox.information(self, "SWMM Studio", "Open an .inp file first."); return
+        p = QFileDialog.getOpenFileName(self, "Channel layout CAD file", "", "DXF (*.dxf)")[0]
+        if not p: return
+        from PySide6.QtWidgets import QInputDialog
+        layer, ok = QInputDialog.getText(self, "Channel layer", "Name of the channel line layer:", text="SALURAN U 80")
+        if not ok: return
+        from ..core.masterplan import model_bbox
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            lines = plan_inf.read_inf_lines(p, model_bbox(self.inp, 300), None, layer)
+            iss = cad_check.check_layout(lines, {k: (v.x, v.y) for k, v in self.nodes.items()})
+        finally: QApplication.restoreOverrideCursor()
+        self._show_audit([dict(tingkat=r["tingkat"], kode=r["jenis"], objek=f"#{r['id']}", x=r["x"], y=r["y"], detail=r["detail"], saran=r["perbaikan"]) for r in iss], "CAD input check")
+
+    def _audit_focus(self, row, _col):
+        r = self.audit_rows[row]
+        if r["objek"] in self.conduits: self.net_view.set_selected(r["objek"])
+        self.tabs.setCurrentWidget(self.net_panel)
+        if r.get("x") is not None: self.net_view.goto(r["x"], r["y"])
+
+    def export_audit(self):
+        if not self.audit_rows: return
+        p = QFileDialog.getSaveFileName(self, "Save findings list", "", "CSV (*.csv)")[0]
+        if not p: return
+        import csv
+        with open(p, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f); w.writerow(["severity", "code", "object", "x", "y", "detail", "suggestion"])
+            for r in self.audit_rows: w.writerow([r["tingkat"], r["kode"], r["objek"], r["x"], r["y"], r["detail"], r["saran"]])
+
+    # ------------------------------------------------------------------ road tab
+    def _build_road_tab(self):
+        w = QWidget(); lay = QVBoxLayout(w)
+        top = QHBoxLayout(); self.cb_link = QComboBox(); self.cb_link.currentTextChanged.connect(self._refresh_road)
+        self.cb_link.currentTextChanged.connect(lambda t: self.net_view.set_selected(t))
+        self.sl = QSlider(Qt.Horizontal); self.sl.setRange(0, 100); self.sl.valueChanged.connect(self._refresh_road)
+        self.lb_pos = QLabel("position 0%")
+        top.addWidget(QLabel("Channel:")); top.addWidget(self.cb_link, 1)
+        top.addWidget(QLabel("Position upstream→downstream:")); top.addWidget(self.sl, 2); top.addWidget(self.lb_pos)
+        self.sec_view, self.prof_view = SectionView(), ProfileView()
+        lay.addLayout(top); lay.addWidget(self.sec_view, 3); lay.addWidget(self.prof_view, 2)
+        self.tabs.addTab(w, "Road && Section")
+
+    def _refresh_road(self, *_):
+        link = self.cb_link.currentText(); self.lb_pos.setText(f"position {self.sl.value()}%")
+        if not link or link not in self.road.placements or link not in self.conduits:
+            self.sec_view.set_section(None); self.prof_view.set_profile([]); return
+        mh = {n: self.result.max_head(n) for n in self.result.node_names} if self.result else None
+        try:
+            self.sec_view.set_section(evaluate_section(self.road, link, self.conduits, self.nodes, self.sl.value() / 100, mh))
+            self.prof_view.set_profile(longitudinal_profile(self.road, link, self.conduits, self.nodes, 21, mh))
+        except KeyError as e:
+            self.statusBar().showMessage(f"Incomplete road data: {e}")
+
+    # ------------------------------------------------------------------ file ops
+    def open_inp(self, path: str | None = None):
+        path = path or QFileDialog.getOpenFileName(self, "Open .inp", "", "SWMM input (*.inp)")[0]
+        if not path: return
+        self._adopt(InpModel.load(path), path); self._add_recent(path)
+        side = path.rsplit(".", 1)[0] + ".road.json"
+        if os.path.exists(side): self.open_road(side)
+        self.net_view.set_model(self.inp, self.road, self.site)
+
+    def _adopt(self, inp: InpModel, path: str):
+        """Make `inp` the active model: fill tables and channel list, reset results and road data."""
+        self.inp, self.inp_path = inp, path
+        self.undo_stack, self.redo_stack, self.dirty, self.pending_node = [], [], False, None
+        self.nodes, self.conduits = inp.nodes(), inp.conduits()
+        self.road, self.result = RoadProject(), None
+        self.site = load_site(path.rsplit(".", 1)[0] + ".site.json")
+        _fill(self.t_nodes, [(n.name, n.kind, n.invert, n.max_depth, n.invert + n.max_depth, n.x, n.y) for n in self.nodes.values()])
+        rows = []
+        for c in self.conduits.values():
+            up, dn = self.nodes.get(c.from_node), self.nodes.get(c.to_node)
+            sl = ((up.invert + c.in_offset) - (dn.invert + c.out_offset)) / c.length * 100 if up and dn and c.length else 0.0
+            rows.append((c.name, c.from_node, c.to_node, c.length, c.roughness, c.shape, c.depth, c.width, sl))
+        _fill(self.t_links, rows)
+        self.cb_link.clear(); self.cb_link.addItems(list(self.conduits))
+        self._title(); self._refresh_status_buttons()
+        self.statusBar().showMessage(f"{len(self.nodes)} nodes, {len(self.conduits)} conduits loaded")
+        self.net_view.set_model(inp, self.road, self.site)
+        self.bd_restore()
+
+    # ------------------------------------------------------------------ CAD
+    def do_import(self, path, roles, opts, replace=False):
+        """Read CAD -> SWMM model + road data; save next to the CAD file (or over the active .inp when replacing)."""
+        res = read_cad(path, roles, opts)
+        base = self.inp if (replace and self.inp) else None
+        inp = to_inp(res, base, title="Imported from " + os.path.basename(path))
+        out = self.inp_path if (base is not None and self.inp_path) else path.rsplit(".", 1)[0] + ".inp"
+        inp.save(out)
+        site_path = out.rsplit(".", 1)[0] + ".site.json"
+        if res.reservoirs:
+            save_site(site_path, res)
+        elif os.path.exists(site_path):
+            os.remove(site_path)
+        road = to_road_project(res)
+        if road.roads:
+            road.save(out.rsplit(".", 1)[0] + ".road.json")
+        self._adopt(inp, out)
+        self.road = road
+        self.net_view.set_model(inp, road, self.site)
+        self._refresh_road()
+        self.tabs.setCurrentIndex(0)
+        self.statusBar().showMessage("CAD import: " + res.summary() + f" → saved: {os.path.basename(out)}")
+        return res
+
+    def reload_inp(self):
+        """Re-read the .inp from disk (e.g. after Claude/MCP changed the design in the same file)."""
+        if not self.inp_path or not os.path.exists(self.inp_path):
+            QMessageBox.information(self, "Reload", "No .inp file is open."); return
+        cur = self.cb_link.currentText()
+        self.open_inp(self.inp_path)
+        if cur in self.conduits: self.cb_link.setCurrentText(cur)
+        self.statusBar().showMessage("Reloaded: " + os.path.basename(self.inp_path) + " — run the simulation (F5) again")
+
+    def export_dxf_action(self):
+        if not self.inp:
+            QMessageBox.information(self, "Export DXF", "Open an .inp or import CAD first."); return
+        dlg = ExportDxfDialog(self)
+        if dlg.exec() != QDialog.Accepted: return
+        default = (self.inp_path.rsplit(".", 1)[0] if self.inp_path else "channels") + "_scaled.dxf"
+        path = QFileDialog.getSaveFileName(self, "Save DXF", default, "DXF (*.dxf)")[0]
+        if not path: return
+        try:
+            st = export_dxf(self.inp, path, self.site, self.road, dlg.options())
+        except Exception as e:
+            QMessageBox.critical(self, "DXF export failed", str(e)); return
+        self.statusBar().showMessage("Scaled DXF: " + ", ".join(f"{v} {STAT_EN.get(k, k)}" for k, v in st.items()) + f" → {os.path.basename(path)}")
+
+    def import_cad(self):
+        dlg = ImportCadDialog(self, have_model=self.inp is not None)
+        if dlg.exec() != QDialog.Accepted: return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = self.do_import(dlg.path(), dlg.roles(), dlg.options(), dlg.replace())
+        except (CadError, Exception) as e:
+            QApplication.restoreOverrideCursor(); QMessageBox.critical(self, "CAD import failed", str(e)); return
+        QApplication.restoreOverrideCursor()
+        box = QMessageBox(self); box.setWindowTitle("CAD import finished"); box.setIcon(QMessageBox.Information)
+        box.setText(res.summary() + "\n\nReview the notes below ('Show Details') before using this for design.")
+        box.setDetailedText("\n".join("• " + w for w in res.warnings) or "(no notes)")
+        box.exec()
+
+    def save_inp(self):
+        if not self.inp: return
+        p = QFileDialog.getSaveFileName(self, "Save .inp", self.inp_path, "SWMM input (*.inp)")[0]
+        if p: self.inp.save(p); self.inp_path = p; self.dirty = False; self._title(); self._add_recent(p)
+
+    def open_road(self, path: str | None = None):
+        path = path if isinstance(path, str) else QFileDialog.getOpenFileName(self, "Open road data", "", "Road JSON (*.json)")[0]
+        if not path: return
+        self.road = RoadProject.load(path); self._refresh_road()
+        self.statusBar().showMessage(f"{len(self.road.roads)} roads, {len(self.road.placements)} channel placements loaded")
+
+    def save_road(self):
+        p = QFileDialog.getSaveFileName(self, "Save road data", "", "Road JSON (*.json)")[0]
+        if p: self.road.save(p)
+
+
+    # ------------------------------------------------------------------ manual editing
+    def new_model(self):
+        if self.dirty and QMessageBox.question(self, "New model", "Discard unsaved changes to the current model?") != QMessageBox.Yes: return
+        self._adopt(edit.new_model(), ""); self.dirty = False; self._title()
+        self.tabs.setCurrentWidget(self.net_panel)
+        self.statusBar().showMessage("New empty model. Pick a tool in the Edit toolbar (+ Junction, + Outfall, + Channel …). Set rainfall in Edit → Design rainfall.")
+
+    def _title(self):
+        self.setWindowTitle("SWMM Studio — " + (os.path.basename(self.inp_path) if self.inp_path else "untitled") + (" *" if self.dirty else "")); self.refresh_ui()
+
+    def _ensure_model(self):
+        if self.inp is None:
+            self._adopt(edit.new_model(), ""); self.dirty = False
+        return True
+
+    def closeEvent(self, e):
+        try: self.save_geometry()
+        except Exception: pass
+        super().closeEvent(e)
+
+    def _edit(self, fn, msg=""):
+        """Jalankan perubahan model dengan snapshot undo; rollback bila gagal."""
+        self._ensure_model()
+        snap = self._snap()
+        try:
+            out = fn()
+        except (edit.EditError, ValueError, KeyError) as e:
+            self._unsnap(snap); self.statusBar().showMessage(f"Edit failed: {e}"); return None
+        self.undo_stack.append(snap); self.undo_stack = self.undo_stack[-100:]; self.redo_stack.clear()
+        self.dirty = True; self._after_edit()
+        if msg: self.statusBar().showMessage(msg)
+        return out if out is not None else True
+
+    def _snap(self):
+        """Snapshot undo = model SWMM + daftar komponen desain."""
+        from ..core import components as CP
+        return (edit.snapshot(self.inp), CP.snapshot(self.road.components))
+
+    def _unsnap(self, s):
+        edit.restore(self.inp, s[0]); self.road.components = s[1]
+
+    def _after_edit(self):
+        from ..core import components as _CP
+        _CP.prune(self.inp, self.road.components)
+        keep_sel = self.cb_link.currentText()
+        self.nodes, self.conduits = self.inp.nodes(), self.inp.conduits()
+        self.result = None; self.anim_reset()
+        _fill(self.t_nodes, [(n.name, n.kind, n.invert, n.max_depth, n.invert + n.max_depth, n.x, n.y) for n in self.nodes.values()])
+        rows = []
+        for c in self.conduits.values():
+            up, dn = self.nodes.get(c.from_node), self.nodes.get(c.to_node)
+            sl = ((up.invert + c.in_offset) - (dn.invert + c.out_offset)) / c.length * 100 if up and dn and c.length else 0.0
+            rows.append((c.name, c.from_node, c.to_node, c.length, c.roughness, c.shape, c.depth, c.width, sl))
+        _fill(self.t_links, rows)
+        self.cb_link.blockSignals(True); self.cb_link.clear(); self.cb_link.addItems(list(self.conduits)); self.cb_link.blockSignals(False)
+        if keep_sel in self.conduits: self.cb_link.setCurrentText(keep_sel)
+        self.net_view.set_model(self.inp, self.road, self.site, keep_view=True)
+        self.net_view.sel_node = self.net_view.sel_node if self.net_view.sel_node in self.nodes else None
+        self.net_view.sel_nodes &= set(self.nodes); self.net_view.sel_links &= set(self.net_view.links); self._apply_legends()
+        self._title(); self._refresh_status_buttons()
+
+    def undo(self):
+        if not self.undo_stack or self.inp is None: return
+        self.redo_stack.append(self._snap()); self._unsnap(self.undo_stack.pop())
+        self.dirty = True; self._after_edit(); self.statusBar().showMessage("Undo")
+
+    def redo(self):
+        if not self.redo_stack or self.inp is None: return
+        self.undo_stack.append(self._snap()); self._unsnap(self.redo_stack.pop())
+        self.dirty = True; self._after_edit(); self.statusBar().showMessage("Redo")
+
+    def _guess_invert(self, x, y):
+        """Invert awal node baru = invert node terdekat (supaya tidak melompat jauh)."""
+        if not self.nodes: return 10.0
+        n = min(self.nodes.values(), key=lambda n: (n.x - x) ** 2 + (n.y - y) ** 2)
+        return n.invert
+
+    def _tool_click(self, x, y, node, link):
+        tool, d = self.net_view.tool, self.defaults
+        if tool == "calib": self._calib_click(x, y); return
+        if tool == "select":
+            self.net_view.sel_node = node or None
+            if link and not node: self.net_view.set_selected(link); self.cb_link.setCurrentText(link)
+            elif node: self.net_view.set_selected(None)
+            self.net_view.update(); return
+        if tool in ("junction", "outfall", "storage"):
+            if node: self.statusBar().showMessage(f"{node} is already here"); return
+            inv = self._guess_invert(x, y)
+            fn = {"junction": lambda: edit.add_junction(self.inp, x, y, inv, d["jdepth"]),
+                  "outfall": lambda: edit.add_outfall(self.inp, x, y, inv),
+                  "storage": lambda: edit.add_storage(self.inp, x, y, inv, d["sdepth"], d["sarea"])}[tool]
+            name = self._edit(fn)
+            if name and name is not True:
+                self.statusBar().showMessage(f"Added {name}. Double-click it (Select tool) to set invert/depth.")
+                self.net_view.sel_node = name
+                if tool == "storage": self._open_item("node", name)   # langsung isi dasar, TWL, luas
+            return
+        if tool == "link":
+            self._ensure_model()
+            def endpoint(prev):
+                if node: return node
+                inv = self._guess_invert(x, y)
+                if prev and prev in self.nodes:
+                    p = self.nodes[prev]; inv = p.invert - d["slope"] * max(((p.x - x) ** 2 + (p.y - y) ** 2) ** 0.5, 0.1)
+                return edit.add_junction(self.inp, x, y, inv, d["jdepth"])
+            if self.pending_node is None:
+                name = self._edit(lambda: endpoint(None))
+                if name and name is not True: self.pending_node = name
+                elif node: self.pending_node = node
+                if self.pending_node in self.nodes: self.net_view.pending = (self.nodes[self.pending_node].x, self.nodes[self.pending_node].y)
+            else:
+                a = self.pending_node
+                def go():
+                    b = endpoint(a)
+                    edit.add_conduit(self.inp, a, b, d["shape"], d["depth"], d["width"], d["n"], length=None if self.cfg["auto_length"] else 100.0)
+                    return b
+                b = self._edit(go)
+                if b and b is not True:
+                    self.pending_node = b; nb = self.nodes[b]; self.net_view.pending = (nb.x, nb.y)
+            return
+        if tool == "move":
+            if self.pending_node is None:
+                if node: self.pending_node = node; self.net_view.pending = (self.nodes[node].x, self.nodes[node].y); self.net_view.sel_node = node
+            else:
+                nm = self.pending_node; self.pending_node = None; self.net_view.pending = None; self.net_view.sel_node = None
+                self._edit(lambda: edit.move_node(self.inp, nm, x, y, self.cfg["auto_length"]), f"Moved {nm}")
+            return
+        if tool == "delete":
+            if node:
+                r = self._edit(lambda: edit.delete_node(self.inp, node))
+                if isinstance(r, dict):
+                    extra = (f"; removed channels {', '.join(r['links'])}" if r["links"] else "") + (f"; catchments {', '.join(r['catchments'])} lost their outlet" if r["catchments"] else "")
+                    self.statusBar().showMessage(f"Deleted {node}{extra} (Ctrl+Z to undo)")
+            elif link:
+                self._edit(lambda: edit.delete_link(self.inp, link), f"Deleted {link} (Ctrl+Z to undo)")
+            return
+        if tool == "catchment":
+            self._ensure_model(); self.net_view.poly.append((x, y)); self.net_view.update()
+
+    def _tool_finish(self):
+        tool = self.net_view.tool
+        if tool in ("link", "move"):
+            self.pending_node = None; self.net_view.pending = None; self.net_view.update(); return
+        if tool == "catchment" and self.net_view.poly:
+            pts = list(self.net_view.poly); self.net_view.poly = []; self.net_view.update()
+            if len(pts) < 3: self.statusBar().showMessage("A catchment needs at least 3 corners"); return
+            if not self.nodes: QMessageBox.information(self, "Catchment", "Add a node first: the catchment drains to a node."); return
+            cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+            near = min(self.nodes.values(), key=lambda n: (n.x - cx) ** 2 + (n.y - cy) ** 2).name
+            dlg = CatchmentDialog(self, list(self.nodes), near, edit.polygon_area_m2(pts) / 10000)
+            if dlg.exec() != QDialog.Accepted: return
+            v = dlg.values()
+            self._edit(lambda: edit.add_subcatchment(self.inp, pts, v["outlet"], v["imperv"], v["slope"]), "Catchment added")
+
+    def _tool_cancel(self):
+        if getattr(self, "_cal", None): self._calib_cancel(); return
+        self.pending_node = None; self.net_view.pending = None; self.net_view.poly = []; self.net_view.update()
+
+    def _open_item(self, kind, name):
+        if self.inp is None: return
+        if kind == "node":
+            n = self.nodes.get(name)
+            if not n: return
+            dlg = NodeDialog(self, n)
+            if dlg.exec() == QDialog.Accepted:
+                self._apply_node_values(name, dlg.values())
+        else:
+            c = self.conduits.get(name)
+            if not c:
+                QMessageBox.information(self, name, "This link (orifice/weir/pump) has no property dialog yet — edit it in the .inp."); return
+            dlg = LinkDialog(self, c)
+            if dlg.exec() == QDialog.Accepted:
+                self._apply_link_values(name, dlg.values())
+
+    def _apply_node_values(self, name, v):
+        kinds = {"Junction": "JUNCTION", "Outfall": "OUTFALL", "Reservoir": "STORAGE"}
+        def go():
+            cur = edit.node_kind(self.inp, name); want = kinds.get(v.get("kind"), cur)
+            if want != cur:                        # ganti tipe dulu; sisa kolom milik tipe lama diabaikan, pengguna lanjut edit di palet tipe baru
+                info = edit.convert_node(self.inp, name, want)
+                if want == "OUTFALL" and info["links"] != 1: self._pending_msg = f"{name}: an outfall needs exactly 1 channel (now {info['links']}) — fix before running"
+                edit.set_node(self.inp, name, x=v["x"], y=v["y"])
+            else:
+                if "bed" in v:
+                    edit.set_storage(self.inp, name, v["bed"], v["twl"], v["area"]); edit.set_node(self.inp, name, x=v["x"], y=v["y"])
+                else: edit.set_node(self.inp, name, v.get("invert"), v.get("max_depth"), v["x"], v["y"])
+                if cur == "JUNCTION" and "init_depth" in v: edit.set_junction(self.inp, name, v["init_depth"], v["surcharge"], v["ponded"])
+                if cur == "OUTFALL" and "ot_type" in v: edit.set_outfall(self.inp, name, v["ot_type"], v["ot_stage"], v["ot_gated"])
+            if "inflow" in v: edit.set_inflow(self.inp, name, v["inflow"], v.get("inflow_ts", ""))
+        self._pending_msg = ""
+        self._edit(go, f"Updated {name}")
+        if getattr(self, "_pending_msg", ""): self.statusBar().showMessage(self._pending_msg)
+
+    def fit_top_dialog_apply(self, name, mode, extra, value):
+        from ..core import quantities as Q
+        res = self._edit(lambda: Q.fit_top(self.inp, self.road, name, mode, extra, value), f"{name}: wall height set to reach the requested top")
+        if res and isinstance(res, dict): self.statusBar().showMessage(f"{name}: height {res['depth']:.3f} m, wall top {res['top_up']:.3f} / {res['top_dn']:.3f} m (reference: {res['mode']})")
+
+    def quantities_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .quantities_dialog import QuantitiesDialog
+        QuantitiesDialog(self).exec()
+
+    # ---- komponen desain manual (bak kontrol, terjunan, tangga, gorong-gorong, inlet)
+    def _need_model(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return False
+        return True
+
+    def component_add(self, kind, parent=None, host=None, name=None):
+        if not self._need_model(): return
+        from .components_dialog import ComponentDialog
+        from ..core import components as CP
+        nn, ll = self._sel_sets()
+        if name is None:
+            if "link" in CP.HOSTS[kind] and ll: host, name = "link", next(iter(ll))
+            elif "node" in CP.HOSTS[kind] and nn: host, name = "node", next(iter(nn))
+        dlg = ComponentDialog(self, kind, host=host, name=name)
+        if dlg.exec() != QDialog.Accepted: return
+        v = dlg.values()
+        r = self._edit(lambda: CP.add(self.inp, self.road.components, kind, v["host"], v["name"], v["station"], v["params"], v["note"]), f"{CP.KINDS[kind]} added")
+        if r is None: QMessageBox.warning(self, "Component not added", self.statusBar().currentMessage())
+        else: self.view3d.mark_dirty() if hasattr(self.view3d, "mark_dirty") else None
+
+    def component_edit(self, cid, parent=None):
+        from .components_dialog import ComponentDialog
+        from ..core import components as CP
+        c = self.road.components.get(cid)
+        if c is None: return
+        dlg = ComponentDialog(self, c.kind, comp=c)
+        if dlg.exec() != QDialog.Accepted: return
+        v = dlg.values()
+        r = self._edit(lambda: CP.update(self.inp, self.road.components, cid, host=v["host"], name=v["name"], station=v["station"], params=v["params"], note=v["note"]), f"{cid} updated")
+        if r is None: QMessageBox.warning(self, "Component not changed", self.statusBar().currentMessage())
+        else: self.view3d.mark_dirty() if hasattr(self.view3d, "mark_dirty") else None
+
+    def component_delete(self, cid):
+        from ..core import components as CP
+        self._edit(lambda: CP.remove(self.inp, self.road.components, cid), f"{cid} deleted")
+
+    def components_manager(self, focus=None):
+        if not self._need_model(): return
+        from .components_dialog import ComponentManager
+        ComponentManager(self, focus).exec()
+
+    def auto_design_dialog(self):
+        if not self._need_model(): return
+        from .components_dialog import AutoDesignDialog
+        AutoDesignDialog(self).exec()
+
+    def _apply_link_values(self, name, v):
+        self._edit(lambda: edit.set_link(self.inp, name, v["length"], v["n"], v["in_offset"], v["out_offset"], v["shape"], v["depth"], v["width"], v["talud"]), f"Updated {name}")
+
+    def select_node(self, name):
+        v = self.net_view; self.tabs.setCurrentWidget(self.net_panel); v.sel_nodes, v.sel_links = set(), set(); v.sel_node = name; v.set_selected(None)
+        if name in v.nodes: v.goto(*v.nodes[name][:2])
+
+    def select_link(self, name):
+        v = self.net_view; self.tabs.setCurrentWidget(self.net_panel); v.sel_nodes, v.sel_links = set(), set(); v.sel_node = None; v.set_selected(name)
+        if name in v.links: pts = v.links[name]; v.goto(*pts[len(pts) // 2])
+        if name in self.conduits: self.cb_link.setCurrentText(name)
+
+    def _selected(self):
+        if self.net_view.sel_node in self.nodes: return "node", self.net_view.sel_node
+        if self.net_view.sel in self.conduits: return "link", self.net_view.sel
+        return None, None
+
+    def props_selected(self):
+        k, n = self._selected()
+        if k: self._open_item(k, n)
+        else: self.statusBar().showMessage("Nothing selected: click a node or channel with the Select tool first")
+
+    def delete_selected(self):
+        k, n = self._selected()
+        if not k: return
+        if k == "node": self._edit(lambda: edit.delete_node(self.inp, n), f"Deleted {n} (Ctrl+Z to undo)"); self.net_view.sel_node = None
+        else: self._edit(lambda: edit.delete_link(self.inp, n), f"Deleted {n} (Ctrl+Z to undo)"); self.net_view.set_selected(None)
+
+    def reverse_selected(self):
+        k, n = self._selected()
+        if k == "link": self._edit(lambda: edit.reverse_link(self.inp, n), f"Reversed {n}")
+
+    def rain_dialog(self):
+        self._ensure_model()
+        dlg = RainDialog(self)
+        if dlg.exec() == QDialog.Accepted:
+            i, dmin = dlg.values()
+            r = self._edit(lambda: edit.set_rain(self.inp, i, dmin))
+            if isinstance(r, dict): self.statusBar().showMessage(f"Rainfall set: {i:g} mm/h for {dmin:g} min = {r['total_mm']} mm")
+
+    def defaults_dialog(self):
+        dlg = DefaultsDialog(self, self.defaults)
+        if dlg.exec() == QDialog.Accepted: self.defaults = dlg.values()
+
+    def _ensure_saved(self) -> bool:
+        """Simulasi butuh file di disk; simpan perubahan (minta nama bila model baru)."""
+        if not self.inp_path:
+            p = QFileDialog.getSaveFileName(self, "Save model before running", "model.inp", "SWMM input (*.inp)")[0]
+            if not p: return False
+            self.inp_path = p
+        if self.dirty or not os.path.exists(self.inp_path):
+            self.inp.save(self.inp_path); self.dirty = False; self._title()
+        return True
+
+    # ------------------------------------------------------------------ run
+    def run(self):
+        if self.inp is None or not self.nodes:
+            QMessageBox.information(self, "SWMM Studio", "Open or create a model first."); return
+        if not self._ensure_saved(): return
+        base = os.path.splitext(self.inp_path)[0]
+        rpt, out = base + ".rpt", base + ".out"
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.swmm = self.swmm or Swmm()
+            self.result = self.swmm.run(self.inp_path, rpt, out)
+        except (SwmmError, FileNotFoundError) as e:
+            QApplication.restoreOverrideCursor(); QMessageBox.critical(self, "Simulation failed", str(e)); return
+        QApplication.restoreOverrideCursor()
+        r = self.result
+        _fill(self.t_res_n, [(n, r.max_depth(n), r.max_head(n), r.node_overflow_max[i]) for i, n in enumerate(r.node_names)])
+        _fill(self.t_res_l, [(n, r.max_flow(n), r.link_fullflow[i],
+                              r.max_flow(n) / r.link_fullflow[i] if r.link_fullflow[i] else 0.0,
+                              r.max_velocity(n)) for i, n in enumerate(r.link_names)])
+        self.rpt_text.setPlainText(open(rpt, encoding="utf-8", errors="replace").read())
+        self._refresh_road()
+        cr, cf, _ = r.continuity
+        self._apply_legends(); self._refresh_status_buttons(); self.anim_reset(); self.anim_show()
+        self.statusBar().showMessage(f"Done — {len(r.times)} frames | continuity runoff {cr:.2f}%  routing {cf:.2f}% | warnings: {r.warnings}")

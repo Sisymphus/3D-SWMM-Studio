@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+# Build output
+build/
+dist/
+*.spec
+# SWMM run output (regenerated on every run)
+*.rpt
+*.out
+# Local caches / sidecars written by the app
+.salcache.json
+.rowcache.json
+*.cache.json
+*.backdrops.json
+# Linux solver build (the repo ships the Windows swmm5.dll)
+lib/libswmm5.so
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
