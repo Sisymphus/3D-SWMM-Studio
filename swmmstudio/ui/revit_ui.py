@@ -233,6 +233,9 @@ class PropertiesPalette(QWidget):
             f["inflow_ts"] = QComboBox(); f["inflow_ts"].addItems([""] + edit.timeseries_names(w.inp)); f["inflow_ts"].setCurrentText(ii["tseries"])
             self._group("Inflow (external)", [(f"Constant ({w.inp.option('FLOW_UNITS', 'CMS')})", f["inflow"]), ("Time series", f["inflow_ts"])])
             self._comp_group(n.name)
+            gz = w.road.ground.get(n.name, n.invert + n.max_depth); f["ground"] = self._sp(gz, -1e5, 1e5, 3, 0.1)
+            bg = QPushButton("Set ground elevation"); bg.clicked.connect(lambda: w.set_node_ground(n.name, f["ground"].value()))
+            self._group("Ground (top reference)", [("Ground / road EL (m)", f["ground"]), ("", bg), ("", self._ro("Used for the channel top and precast ADD / CUT"))])
             f["x"], f["y"] = self._sp(n.x, dec=3, step=1), self._sp(n.y, dec=3, step=1); self._group("Location", [("X (m)", f["x"]), ("Y (m)", f["y"])])
             if r is not None and n.name in r.node_names:
                 i = r.node_names.index(n.name); self._group("Results", [("Max depth (m)", self._ro(f"{r.node_depth_max[i]:.3f}")), ("Max HGL (m)", self._ro(f"{r.node_head_max[i]:.3f}")), ("Max overflow", self._ro(f"{r.node_overflow_max[i]:.4f}"))])
@@ -252,7 +255,7 @@ class PropertiesPalette(QWidget):
                 bc = QPushButton(f"Bed is {c.in_offset:.2f} / {c.out_offset:.2f} m off the junctions — connect"); bc.setStyleSheet("color:#b00020;"); bc.clicked.connect(lambda: w.connect_bed_one(c.name)); rows.append(("", bc))
             self._group("Constraints", rows)
             self._group("Material", [("Manning n", f["n"])])
-            self._top_group(c); self._comp_group(c.name)
+            self._top_group(c); self._precast_group(c); self._comp_group(c.name)
             if r is not None and c.name in r.link_names:
                 i = r.link_names.index(c.name); qf = r.link_fullflow[i]
                 self._group("Results", [("Max flow", self._ro(f"{r.link_flow_max[i]:.4f}")), ("Full flow", self._ro(f"{qf:.4f}")), ("Q / Qfull", self._ro(f"{r.link_flow_max[i] / qf:.2f}" if qf else "—")), ("Max velocity (m/s)", self._ro(f"{r.link_vel_max[i]:.2f}"))])
@@ -324,6 +327,20 @@ class PropertiesPalette(QWidget):
         self._group("Top of ditch (above road)", rows)
         for k in ("top_mode", "top_extra", "top_abs"): f.pop(k, None) if False else None
 
+    def _precast_group(self, c):
+        """Precast unit, tinggi kebutuhan, TAMBAH dan DIPOTONG untuk saluran terpilih."""
+        from ..core import precast as PC
+        w = self.win
+        try: r = next((x for x in PC.fit_table(w.inp, w.road, 0.15) if x["name"] == c.name), None)
+        except Exception: r = None
+        if r is None: return
+        rows = [("Unit", self._ro(f"{r['units']} x {r['type']}  ({r['width']:g} x {r['hp']:g} m)")), ("Required height (m)", self._ro(f"{r['h_req']:.3f}"))]
+        rows.append(("ADD above the unit (m)", self._ro(f"{r['add']:.3f}"))); rows.append(("CUT from the unit (m)", self._ro(f"{r['cut']:.3f}")))
+        if r["proud"] > 0.01: rows.append(("Wall proud of ground (m)", self._ro(f"{r['proud']:.3f}")))
+        rows.append(("Top EL (m)", self._ro(f"{r['top']:.3f}   ({r['mode']})")))
+        if r["note"]: rows.append(("", self._ro(r["note"])))
+        self._group("Precast (top = ground + 0.15 m)", rows)
+
     def _apply(self):
         kind, name = self.target; v = {k: (wd.currentText() if isinstance(wd, QComboBox) else wd.value()) for k, wd in self.fields.items()}
         if kind == "node": self.win._apply_node_values(name, v)
@@ -364,6 +381,7 @@ class RevitUI:
         d5.big("Inlet /\ngrating", "IN", K_("inlet"), "#00838f", "Street inlet with grating on a node"); d5.big("Manage\ncomponents", "≣", lambda *_: self.components_manager(), "#5b6b7c", "List / edit / delete all components, schedule + quantities")
         d6 = P("Automatic design"); d6.big("Auto-\ndesign", "AD", self.auto_design_dialog, "#2e7d32", "Connect dead ends, fix slopes, size sections, add drops/steps/control boxes; the result stays editable")
         d6.big("Auto-build\nfrom CAD", "CAD", self.import_cad, "#6a1b9a", "Import a DXF: nodes, channels and catchments are built automatically")
+        d6.big("Renumber\njunctions", "123", self.renumber_junctions, "#5b6b7c", "Tidy junction numbers: J1, J2, ... from the outfalls upstream; RI_n / RO_n for reservoir in/out"); d6.big("Design\ninverts", "IL", self.design_inverts_dialog, "#2e7d32", "Redesign all inverts from the outfalls (locked) with slopes of 0.2-0.3 %"); d6.big("Precast\nauto-size", "U", self.precast_autosize, "#2e7d32", "Choose precast units (U80-U300, parallel if needed) from the last run; wall height follows the top")
         d7 = P("Outlets & reservoir")
         d7.big("Catchment\noutlets", "CO", self.catchment_outlets_dialog, "#2e7d32", "Create a CO_ collector junction on the nearest channel for each catchment (no extra pipe)")
         d7.big("Outlet to\nreservoir", "RI", lambda *_: self.set_role_selected("RES_IN"), "#00838f", "Mark the selected junction as an outlet INTO a reservoir (cyan triangle)")
@@ -419,6 +437,7 @@ class RevitUI:
         a3 = P("Reports"); a3.big("Status", "i", self.report_status, "#00838f"); a3.big("Time\nseries", "∿", self.graph_series, "#00838f"); a3.big("Profile", "⌒", self.graph_profile, "#00838f"); a3.big("Table", "▦", self.table_by_variable, "#00838f"); a3.big("Statistics", "Σ", self.report_stats, "#00838f")
         a4 = P("Quantities"); a4.big("Volumes /\ntop of ditch", "m³", self.quantities_dialog, "#ef6c00", "Concrete, excavation, backfill, formwork per channel + set wall top above road for all channels")
         a4.big("Top elevation\nflat / sloped", "⇅", self.top_table_dialog, "#ef6c00", "Top elevation of every channel: flat road (one level) and sloped road (follows the road); apply to all channels")
+        a4.big("Precast fit\nadd / cut", "U", self.precast_dialog, "#ef6c00", "Per channel: precast unit, height to ADD above the unit, amount CUT from it, and walls standing proud of the ground")
         R.add_tab("Analyze", [a1, a2, a3, a4])
         # Animate
         n1 = P("Player"); n1.big("Play /\nPause", "▶", self.anim_toggle, "#2e7d32", "F6"); n1.big("Step\nback", "◀", lambda: self.anim_step(-1), "#5b6b7c"); n1.big("Step\nforward", "▶|", lambda: self.anim_step(1), "#5b6b7c"); n1.big("Rewind", "⏮", lambda: self.anim_goto(0), "#5b6b7c")

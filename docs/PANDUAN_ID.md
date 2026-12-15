@@ -170,3 +170,13 @@ Pilih alat **Link catchment** (tab Drainage atau Edit bar). Klik catchment (di d
 ## Klik catchment & debit saluran
 - **Klik catchment** (di dalam poligon atau titik hijau, alat Select): palet Properties menampilkan luas (ha dan m²), luas poligon, % impervious, lebar aliran, slope, tujuan air (node + persen), dan setelah Run: hujan, tinggi limpasan, koefisien limpasan, **debit puncak (m³/s)**, volume limpasan, serta debit puncak saluran yang tersambung di titik masuknya. Status bar juga menampilkan ringkasannya. Debit dibaca dari laporan SWMM (Subcatchment Runoff Summary); catchment yang dibagi per persen debit dijumlahkan.
 - **Debit di saluran:** setelah Run, tiap saluran diberi label debit puncak (m³/s) di peta (View → Objects → *Peak flow labels*, bisa dimatikan). Klik saluran: status bar dan Properties menampilkan debit puncak, Q/Qfull, dan kecepatan maksimum.
+
+## Precast, desain invert, dan penomoran junction
+
+- **Design inverts** (tab Drainage): invert semua junction didesain ulang dari outfall ke hulu. Outfall dikunci (default +3,1 m), kemiringan saluran 0,2-0,3% mengikuti tanah sejauh rentangnya cukup, tangga mengikuti beda tinggi tanah. Dasar saluran selalu sama dengan invert junction (offset 0). Elevasi tanah tiap node diisi di Properties node (*Ground / road EL*); kalau kosong dipakai rim node.
+- **Precast fit** (tab Analyze): katalog U80 (80x100), U100 (100x150), U150 (150x150), U200 (200x200), U250 (250x200), U300 (300x200) cm. Tinggi kebutuhan = top (tanah/jalan + 15 cm) - dasar saluran. **ADD** = kekurangan tinggi di atas unit (dinding cor di atas precast). **CUT** = unit lebih tinggi dari kebutuhan sehingga dipotong (sisa minimal 1,0 m). **Proud** = dasar sudah di atas/sama dengan tanah sehingga dinding menonjol.
+- **Precast auto-size** (tab Drainage): pilih jumlah unit paling sedikit (paralel sampai 4) dari debit hasil run terakhir, Q/Qfull <= 0.99.
+- **Renumber junctions** (tab Drainage): J1, J2, ... urut dari outfall ke hulu; RI_n / RO_n untuk masuk/keluar reservoir.
+
+## Inlet reservoir tanpa saluran sampai ke dalam
+Saluran cukup berhenti di tepi reservoir. Beri node itu peran *Outlet to reservoir* (RES_IN, nama `RI_*`); aplikasi membuat penghubung `CIN_<node>` 1 m ke reservoir terdekat secara otomatis (juga sebelum simulasi). Penghubung ini tidak digambar dan tidak masuk Problems, tabel precast, maupun quantity. Outlet reservoir tidak otomatis karena itu pengontrol debit keluar.

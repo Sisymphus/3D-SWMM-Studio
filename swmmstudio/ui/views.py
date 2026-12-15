@@ -182,7 +182,10 @@ class NetworkView(QWidget):
         for r in inp.rows("VERTICES"):
             vert.setdefault(r[0], []).append((float(r[1]), float(r[2])))
         self.links = {}
+        from ..core.reservoir import virtual_links
+        virt = virtual_links(inp)       # port reservoir: tidak digambar
         for n, c in inp.conduits().items():
+            if n in virt: continue
             if c.from_node in self.nodes and c.to_node in self.nodes:
                 a, b = self.nodes[c.from_node], self.nodes[c.to_node]
                 self.links[n] = [(a[0], a[1])] + vert.get(n, []) + [(b[0], b[1])]

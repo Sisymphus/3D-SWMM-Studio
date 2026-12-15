@@ -380,6 +380,40 @@ def apply_role_names(inp: InpModel) -> dict:
     return mp
 
 
+def renumber_junctions(inp: InpModel, prefix: str = "J") -> dict:
+    """Penomoran junction yang rapi: urut dari outfall ke hulu (selebar-lebarnya dulu), J1, J2, ...; RI_1.., RO_1..
+    Dibiarkan: outfall, reservoir, CO_<catchment> (jejak ke catchment) dan node tangga C<n>T<m>.  -> {nama_lama: nama_baru}."""
+    import re
+    nodes, cond = inp.nodes(), inp.conduits(); roles = all_roles(inp)
+    up = {}
+    for c in cond.values(): up.setdefault(c.to_node, []).append(c.from_node)
+    num = lambda n: int((re.search(r"\d+", n) or [0])[0]) if re.search(r"\d+", n) else 0
+    seen, order = set(), []
+    roots = sorted([n for n, v in nodes.items() if v.kind == "OUTFALL"], key=lambda n: (num(n), n))
+    roots += [n for n, v in nodes.items() if v.kind == "STORAGE"]
+    for r in roots:
+        lvl = [r]; seen.add(r)
+        while lvl:
+            nxt = []
+            for u in lvl:
+                for v in sorted(up.get(u, []), key=lambda n: (nodes[n].x, nodes[n].y)):
+                    if v not in seen: seen.add(v); nxt.append(v); order.append(v)
+            lvl = nxt
+    order += [n for n in sorted(nodes, key=lambda n: (nodes[n].x, nodes[n].y)) if n not in seen and nodes[n].kind == "JUNCTION"]
+    new, k, ki, ko = {}, 0, 0, 0
+    for n in order:
+        if nodes[n].kind != "JUNCTION" or re.fullmatch(r"C\d+T\d+", n) or n.startswith("CO_"): continue
+        rl = roles.get(n)
+        if rl == "RES_IN": ki += 1; new[n] = f"RI_{ki}"
+        elif rl == "RES_OUT": ko += 1; new[n] = f"RO_{ko}"
+        elif rl == "CATCH_OUT": continue
+        else: k += 1; new[n] = f"{prefix}{k}"
+    new = {a: b for a, b in new.items() if a != b}
+    for i, a in enumerate(new): rename_node(inp, a, f"~tmp{i}")
+    for i, (a, b) in enumerate(new.items()): rename_node(inp, f"~tmp{i}", b)
+    return new
+
+
 # ================================================================== bagi poligon catchment (geometri)
 def poly_area(p):
     return abs(sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))) / 2.0

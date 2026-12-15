@@ -21,7 +21,7 @@ EXPLICIT = {
     ("Modify", "Delete"): "X", ("Modify", "Reverse"): "V", ("Modify", "Group edit"): "Shift+E", ("Modify", "Group delete"): "Shift+X",
     ("Drainage", "Junction"): "J", ("Drainage", "Outfall"): "O", ("Drainage", "Reservoir"): "R", ("Drainage", "Channel"): "L",
     ("Drainage", "Catchment") : "C", ("Drainage", "Link catchment"): "K", ("Drainage", "Split flow…"): "Shift+K", ("Drainage", "Split catchment"): "Shift+S", ("Drainage", "Divide into N…"): "Shift+D", ("Drainage", "Reservoir rain"): "Shift+R",
-    ("Analyze", "Top elevation flat / sloped"): "Shift+T", ("Drainage", "Control box"): "B", ("Drainage", "Drop"): "D",
+    ("Analyze", "Top elevation flat / sloped"): "Shift+T", ("Analyze", "Precast fit add / cut"): "Shift+U", ("Drainage", "Design inverts"): "Shift+I", ("Drainage", "Precast auto-size"): "Shift+P", ("Drainage", "Renumber junctions"): "Shift+N", ("Drainage", "Control box"): "B", ("Drainage", "Drop"): "D",
     ("Drainage", "Stepped channel"): "T", ("Drainage", "Culvert"): "U", ("Drainage", "Inlet / grating"): "I",
     ("Drainage", "Auto- design"): "Shift+A", ("Drainage", "Catchment outlets"): "Shift+O", ("Drainage", "Reservoir report"): "Shift+V",
     ("Analyze", "Run"): "F9", ("Analyze", "Problems"): "W", ("Analyze", "Links Q/Qfull"): "Q", ("Analyze", "Nodes depth"): "N",

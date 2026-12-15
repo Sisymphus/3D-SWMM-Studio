@@ -80,6 +80,7 @@ class RoadProject:
     min_cover: float = 0.6        # tebal tutup min. gorong-gorong di bawah permukaan jalan (m)
     min_freeboard: float = 0.15   # jagaan min. muka air thd tepi jalan (m)
     top_rules: dict = field(default_factory=dict)   # link -> (mode, lebihan, nilai_abs): aturan tinggi bibir dinding
+    ground: dict = field(default_factory=dict)      # node -> elevasi tanah/jalan (m), dipakai utk top saluran & precast fit
     components: dict = field(default_factory=dict)  # id -> components.Component (bak, terjunan, tangga, gorong-gorong, inlet)
 
     # ---------- IO ----------
@@ -88,6 +89,7 @@ class RoadProject:
         d = json.load(open(path, encoding="utf-8"))
         p = cls(min_cover=d.get("min_cover", 0.6), min_freeboard=d.get("min_freeboard", 0.15))
         p.top_rules = {k: tuple(v) for k, v in d.get("top_rules", {}).items()}
+        p.ground = {k: float(v) for k, v in d.get("ground", {}).items()}
         from .components import from_json
         p.components = from_json(d.get("components"))
         for r in d.get("roads", []):
@@ -97,7 +99,7 @@ class RoadProject:
         return p
 
     def save(self, path: str):
-        d = {"min_cover": self.min_cover, "min_freeboard": self.min_freeboard, "top_rules": {k: list(v) for k, v in self.top_rules.items()},
+        d = {"min_cover": self.min_cover, "min_freeboard": self.min_freeboard, "top_rules": {k: list(v) for k, v in self.top_rules.items()}, "ground": self.ground,
              "components": __import__("swmmstudio.core.components", fromlist=["x"]).to_json(self.components),
              "roads": [asdict(r) for r in self.roads.values()],
              "placements": [asdict(x) for x in self.placements.values()]}

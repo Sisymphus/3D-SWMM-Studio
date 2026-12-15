@@ -309,12 +309,12 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from ..core import components as CP
         import copy
         r = self.road
-        return (edit.snapshot(self.inp), CP.snapshot(r.components), copy.deepcopy((r.roads, r.placements, r.top_rules)))
+        return (edit.snapshot(self.inp), CP.snapshot(r.components), copy.deepcopy((r.roads, r.placements, r.top_rules, r.ground)))
 
     def _unsnap(self, s):
         import copy
         edit.restore(self.inp, s[0]); self.road.components = s[1]
-        if len(s) > 2: self.road.roads, self.road.placements, self.road.top_rules = copy.deepcopy(s[2])
+        if len(s) > 2: self.road.roads, self.road.placements, self.road.top_rules, *_g = copy.deepcopy(s[2]); self.road.ground = _g[0] if _g else self.road.ground
 
     def _after_edit(self):
         from ..core import components as _CP
@@ -593,6 +593,59 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from .top_table_dialog import TopTableDialog
         TopTableDialog(self).exec()
 
+    def precast_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .precast_dialog import PrecastDialog
+        PrecastDialog(self).exec()
+
+    def precast_autosize(self, extra=0.15):
+        """Pilih unit precast (jumlah paling sedikit, Q/Qfull <= 0.99) dari debit puncak hasil run terakhir; tinggi terpasang mengikuti top (tambah / potong)."""
+        from ..core import precast as PC
+        if self.inp is None: return
+        if self.result is None: self.statusBar().showMessage("Run the simulation first: the units are chosen from the peak discharge"); return
+        sz = PC.auto_size(self.inp, self.road, self.result, extra, 0.99, skip={c for c in self.conduits if c.startswith("CIN_")})
+        def go():
+            PC.apply_sizes(self.inp, {l: (v["B"], v["Hh"], v["nb"]) for l, v in sz.items()}); PC.set_node_rims(self.inp, self.road, extra)
+        if self._edit(go, f"Precast units set on {len(sz)} channels (Ctrl+Z to undo). Run again to check."):
+            self.result = None
+
+    def design_inverts_dialog(self):
+        """Desain ulang invert dari outfall ke hulu: outfall dikunci, kemiringan 0,2-0,3 % mengikuti tanah."""
+        from PySide6.QtWidgets import QDialog, QFormLayout, QDoubleSpinBox, QDialogButtonBox
+        from ..core import invdesign as ID, precast as PC
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        d = QDialog(self); d.setWindowTitle("Design inverts from the outfalls"); f = QFormLayout(d)
+        sp = lambda v, lo, hi, dec, st: (lambda w: (w.setRange(lo, hi), w.setDecimals(dec), w.setSingleStep(st), w.setValue(v), w)[-1])(QDoubleSpinBox())
+        of, s0, s1 = sp(3.1, -100, 1000, 3, 0.1), sp(0.2, 0.001, 50, 3, 0.05), sp(0.3, 0.001, 50, 3, 0.05)
+        f.addRow("Outfall invert (m)", of); f.addRow("Min slope (%)", s0); f.addRow("Max slope (%)", s1)
+        f.addRow(QLabel("Slopes follow the ground inside this range. Stairs keep the ground drop. Ground per node comes from the project; without it the node rim is used."))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(d.accept); bb.rejected.connect(d.reject); f.addRow(bb)
+        if d.exec() != QDialog.Accepted: return
+        N = self.inp.nodes(); g = {n: self.road.ground.get(n, v.invert + v.max_depth) for n, v in N.items()}
+        out = {}
+        def go():
+            inv, flags, ch = ID.design_inverts(self.inp, g, of.value(), s0.value() / 100, s1.value() / 100); ID.apply_inverts(self.inp, inv); PC.set_node_rims(self.inp, self.road); out["f"] = flags
+        if self._edit(go, "Inverts redesigned (Ctrl+Z to undo)"):
+            self.result = None; fl = out.get("f", [])
+            self.statusBar().showMessage(f"Inverts redesigned from the outfalls ({of.value():g} m, {s0.value():g}-{s1.value():g} %)." + (f" {len(fl)} node(s) need a look (steeper branch / no outlet)." if fl else ""))
+
+    def renumber_junctions(self):
+        """Penomoran junction rapi (J1, J2, ... dari outfall ke hulu; RI_n / RO_n). Ground, komponen desain ikut diganti nama."""
+        from ..core import roles as RL
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        out = {}
+        def go():
+            mp = RL.renumber_junctions(self.inp); out["m"] = mp
+            g0 = dict(self.road.ground)
+            self.road.ground = {mp.get(k, k): v for k, v in g0.items()}
+            for c in self.road.components.values():
+                if c.host == "node": c.name = mp.get(c.name, c.name)
+        if self._edit(go, "Junctions renumbered (Ctrl+Z to undo)"):
+            self._last_rename = out.get("m", {}); self.statusBar().showMessage(f"{len(self._last_rename)} junctions renumbered: J1, J2, ... from the outfalls upstream (Ctrl+Z to undo)")
+
+    def set_node_ground(self, name, z):
+        self.road.ground[name] = float(z); self.dirty = True; self.statusBar().showMessage(f"{name}: ground elevation {z:.3f} m")
+
     def quantities_dialog(self):
         if self.inp is None: self.statusBar().showMessage("No model open"); return
         from .quantities_dialog import QuantitiesDialog
@@ -679,6 +732,8 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
             if role == "OUTFALL" and edit.node_kind(self.inp, n) != "OUTFALL": edit.convert_node(self.inp, n, "OUTFALL")
             if role == "RES_IN" and edit.node_kind(self.inp, n) != "JUNCTION": raise edit.EditError("only a junction can be an inflow point")
             RL.set_role(self.inp, n, role)
+            if role == "RES_IN":
+                from ..core import reservoir as RV; RV.ensure_inlets(self.inp)   # port ke reservoir otomatis
         self._edit(go, f"{n}: {RL.LABEL.get(role, role)}")
 
     def auto_design_dialog(self):
@@ -771,6 +826,10 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
     def run(self):
         if self.inp is None or not self.nodes:
             QMessageBox.information(self, "SWMM Studio", "Open or create a model first."); return
+        try:
+            from ..core import reservoir as RV
+            if RV.ensure_inlets(self.inp): self.dirty = True
+        except Exception: pass
         if not self._ensure_saved(): return
         base = os.path.splitext(self.inp_path)[0]
         rpt, out = base + ".rpt", base + ".out"

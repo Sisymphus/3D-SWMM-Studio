@@ -34,9 +34,11 @@ def analyze(inp, res, nodes, conduits, tol=1e-6):
         nprob.append(NodeProblem(n, over[n], res.max_depth(n), nd.max_depth if nd else 0.0, nd.kind if nd else "?"))
     nprob.sort(key=lambda p: -p.overflow)
     lprob = []
+    from .reservoir import virtual_links
+    virt = virtual_links(inp)       # port reservoir bukan saluran
     for i, n in enumerate(res.link_names):
         c = conduits.get(n)
-        if c is None: continue
+        if c is None or n in virt: continue
         qf = res.link_fullflow[i]; q = res.max_flow(n); ratio = q / qf if qf else 0.0
         fl = tuple(x for x in (c.from_node, c.to_node) if x in flooded)
         cls = 3 if fl else 2 if ratio >= 1.0 else 1 if ratio >= 0.8 else 0

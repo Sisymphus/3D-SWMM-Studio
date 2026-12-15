@@ -184,3 +184,14 @@ Choose the **Link catchment** tool (Drainage tab, or Edit bar). Click a catchmen
 
 ## Click a catchment, flow in channels
 Click a catchment (inside it or on its green dot): the Properties palette shows area, impervious %, where it drains, and after a run the rainfall, runoff depth/coefficient, **peak discharge** and volume, plus the peak flow of the channels at its entry point. After a run every channel is labelled with its peak flow (View → Objects → Peak flow labels); clicking a channel shows peak flow, Q/Qfull and velocity in the status bar.
+
+## Precast channels, inverts and junction numbers
+
+**Design inverts** (Drainage → Automatic design): redesigns every junction invert from the outfalls upstream. Outfalls are locked (default +3.1 m), channel slopes stay inside 0.2-0.3 % and follow the ground as far as the range allows, stairs (`C<n>T<m>` nodes) keep the ground drop, and a reservoir bed is raised if its outlet would otherwise run uphill. The channel bed always equals the junction invert (offset 0), so slope = invert difference / length. Ground elevation per node is stored in the project (`.road.json`, field *Ground (top reference)* in the node properties); without it the node rim is used.
+
+**Precast fit** (Analyze → Quantities) and the *Precast* group in the channel properties: catalogue U80 (0.8x1.0 m), U100 (1.0x1.5), U150 (1.5x1.5), U200 (2.0x2.0), U250 (2.5x2.0), U300 (3.0x2.0). Required height = top elevation (ground / road + 0.15 m) minus the bed. **ADD** = required height above the unit height (cast-in-place wall on top); **CUT** = unit taller than required, trimmed (never below 1.0 m); **Proud** = the bed is already at / above the ground, so the wall stands above the ground-plus-margin level. *Precast auto-size* (Drainage) picks the fewest units (parallel units up to 4) from the last run so that Q/Qfull <= 0.99. In SWMM a channel of n parallel units is one conduit with `barrels = n`; the section height is the built precast height.
+
+**Renumber junctions** (Drainage): J1, J2, ... ordered from the outfalls upstream, RI_n / RO_n for reservoir inlets / outlets. Outfalls, reservoirs, CO_ catchment nodes and stair nodes keep their names.
+
+## Reservoir inlets without a drawn channel
+A channel only has to end at the reservoir edge: give that node the role *Outlet to reservoir* (RES_IN, `RI_*`). The app creates a 1 m connector `CIN_<node>` to the nearest reservoir automatically (also before each run). The connector is not drawn and is excluded from the Problems panel, the precast tables and the quantities. The reservoir outlet is NOT automatic, because it is the hydraulic control of the reservoir.

@@ -35,6 +35,8 @@ def ground_at_ends(inp, road, c, nodes, mode="road", value=0.0):
     if mode == "road" and pl is not None and pl.road in road.roads:
         rd = road.roads[pl.road]; x = pl.offset if pl.side == "R" else -pl.offset
         return rd.surface(pl.sta_up, x), rd.surface(pl.sta_down, x), "road"
+    g = getattr(road, "ground", None) if road is not None else None
+    if mode == "road" and g and c.from_node in g and c.to_node in g: return g[c.from_node], g[c.to_node], "ground"
     return up.invert + up.max_depth, dn.invert + dn.max_depth, "rim"
 
 

@@ -164,3 +164,44 @@ def sources_from_rpt(rpt_text: str, inp: InpModel, name: str) -> dict:
             except ValueError: pass
     if out["total_vol"] is not None: out["channel_vol"] = out["total_vol"] - out["lateral_vol"]
     return out
+
+
+# ---- sambungan inlet reservoir otomatis (virtual) --------------------------------------------------
+INLET_PREFIX = "CIN_"
+
+
+def virtual_links(inp: InpModel) -> set:
+    """Link yang menyentuh node STORAGE = port inlet/outlet reservoir. Bukan saluran: tidak digambar, tidak masuk tabel
+    saluran / precast / problems. Saluran biasa cukup berhenti di tepi reservoir (node RI_*)."""
+    st = {n for n, v in inp.nodes().items() if v.kind == "STORAGE"}
+    return {l for l, c in inp.conduits().items() if c.from_node in st or c.to_node in st}
+
+
+def _role_nodes(inp: InpModel, role: str, prefix: str) -> list:
+    tagged = {r[1] for r in inp.rows("TAGS") if len(r) >= 3 and r[0].lower() == "node" and r[2] == role}
+    return [n for n, v in inp.nodes().items() if v.kind == "JUNCTION" and (n in tagged or n.startswith(prefix))]
+
+
+def _res_in_nodes(inp: InpModel) -> list:
+    return _role_nodes(inp, "ROLE_RES_IN", "RI_")
+
+
+def ensure_inlets(inp: InpModel, depth: float = 2.0) -> list:
+    """Untuk tiap node RES_IN (titik saluran berhenti di tepi reservoir) yang belum tersambung ke STORAGE, buat port
+    CIN_<node> ke reservoir terdekat: panjang 1 m, lebar = total lebar saluran yang masuk. -> daftar link yang dibuat."""
+    import math
+    nodes = inp.nodes(); cond = inp.conduits(); storages = [n for n, v in nodes.items() if v.kind == "STORAGE"]
+    if not storages: return []
+    touched = virtual_links(inp); made = []
+    from .design import link_barrels
+    bar = link_barrels(inp)
+    for rn in _res_in_nodes(inp):
+        if any(c.from_node == rn or c.to_node == rn for l, c in cond.items() if l in touched): continue
+        a = nodes[rn]; st = min(storages, key=lambda s: math.hypot(nodes[s].x - a.x, nodes[s].y - a.y))
+        w = sum(c.width * bar.get(l, 1) for l, c in cond.items() if c.to_node == rn and l not in touched) or 2.0
+        name = f"{INLET_PREFIX}{rn}"
+        if name in cond: continue
+        E.add_conduit(inp, rn, st, "RECT_OPEN", depth=depth, width=round(min(max(w, 1.0), 12.0), 1), length=1.0, name=name)
+        made.append(name)
+    return made
+
