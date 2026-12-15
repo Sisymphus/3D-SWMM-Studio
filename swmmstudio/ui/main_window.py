@@ -718,6 +718,33 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         k, n = self._selected()
         if k == "link": self._edit(lambda: edit.reverse_link(self.inp, n), f"Reversed {n}")
 
+    def connect_beds_all(self):
+        self._ensure_model()
+        if not self.inp: return
+        n = sum(1 for c in self.conduits.values() if abs(c.in_offset) + abs(c.out_offset) > 1e-9)
+        if not n: self.statusBar().showMessage("All channel beds already equal the junction inverts."); return
+        self._edit(lambda: edit.connect_beds(self.inp), f"Connected {n} channel bed(s) to the junction inverts (Ctrl+Z to undo)")
+
+    def connect_bed_one(self, name):
+        self._edit(lambda: edit.connect_beds(self.inp, [name]), f"{name}: bed now equals the junction inverts")
+
+    def set_top_elev(self, name, top_up, top_dn):
+        try:
+            res = {}
+            def go(): res["r"] = edit.set_link_top(self.inp, name, top_up, top_dn)
+            self._edit(go, f"{name}: top set")
+            if "r" in res:
+                h, tu, td = res["r"]; self.statusBar().showMessage(f"{name}: height {h:.3f} m  →  top {tu:.3f} (up) / {td:.3f} (down). Bed stays at the junction inverts (Ctrl+Z to undo).")
+        except Exception as e:
+            self.statusBar().showMessage(f"Cannot set top: {e}")
+
+    def orient_downhill(self):
+        self._ensure_model()
+        if not self.inp: return
+        n = sum(1 for v in self.net_view.link_bed.values() if v < 0)
+        if not n: self.statusBar().showMessage("All channels already point downhill (bed elevation)."); return
+        self._edit(lambda: edit.orient_downhill(self.inp), f"Flipped {n} channel(s) to flow downhill (Ctrl+Z to undo)")
+
     def rain_dialog(self):
         self._ensure_model()
         dlg = RainDialog(self)

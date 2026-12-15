@@ -62,6 +62,22 @@ class SimResult:
         return self.link_vel_max[i] if self.link_vel_max else max(abs(f[i]) for f in self.link_velocity)
 
 
+def _barrels(path: str) -> dict:
+    out, sec = {}, ""
+    try:
+        for ln in open(path, encoding="utf-8", errors="replace"):
+            t = ln.strip()
+            if t.startswith("["): sec = t.upper(); continue
+            if sec == "[XSECTIONS]" and t and not t.startswith(";"):
+                p = t.split()
+                if len(p) > 6:
+                    try: out[p[0]] = max(1, int(float(p[6])))
+                    except ValueError: pass
+    except OSError:
+        pass
+    return out
+
+
 class SwmmError(RuntimeError):
     pass
 
@@ -101,7 +117,8 @@ class Swmm:
             self._check(L.swmm_start(1))
             res.node_names, res.link_names = self._names(OBJ_NODE), self._names(OBJ_LINK)
             nn, nl = len(res.node_names), len(res.link_names)
-            res.link_fullflow = [L.swmm_getValue(LINK_FULLFLOW, i) for i in range(nl)]
+            bar = _barrels(inp)     # SWMM memberi Qfull per barrel, sedangkan debit hasil = total semua barrel
+            res.link_fullflow = [L.swmm_getValue(LINK_FULLFLOW, i) * bar.get(res.link_names[i], 1) for i in range(nl)]
             res.node_overflow_max = [0.0] * nn
             res.link_flow_max, res.link_vel_max = [0.0] * nl, [0.0] * nl
             res.node_depth_max, res.node_head_max = [0.0] * nn, [-1e18] * nn

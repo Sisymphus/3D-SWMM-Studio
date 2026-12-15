@@ -16,6 +16,15 @@ RECT = ("RECT_OPEN", "RECT_CLOSED")
 
 
 # ---------------------------------------------------------------- geometri dasar
+def link_barrels(inp: InpModel) -> dict[str, int]:
+    """Jumlah barrel (saluran paralel) tiap konduit dari XSECTIONS kolom ke-7. SWMM melaporkan Qfull per barrel, debit total semua barrel."""
+    out = {}
+    for r in inp.rows("XSECTIONS"):
+        try: out[r[0]] = max(1, int(float(r[6]))) if len(r) > 6 else 1
+        except ValueError: out[r[0]] = 1
+    return out
+
+
 def link_slopes(inp: InpModel) -> dict[str, float]:
     """Kemiringan dasar tiap konduit (m/m) dari invert node + offset (LINK_OFFSETS DEPTH/ELEVATION)."""
     nodes, cond = inp.nodes(), inp.conduits()

@@ -167,7 +167,7 @@ class NetworkView(QWidget):
         self.node_r, self.link_w, self.bg = 6, 2.5, QColor(250, 250, 248)
         self.link_color, self.node_color, self.legend = {}, {}, None   # {name: 0..1}, legend = (title_links, title_nodes, ...)
         self.link_rgb, self.node_flood, self.legend_box, self.catch_conn, self.sel_catch = {}, {}, None, {}, None
-        self.link_q = {}
+        self.link_q = {}; self.link_bed = {}
         self.s, self.s0, self.ox, self.oy, self._moved, self._drag = 1.0, 1.0, 0.0, 0.0, False, None
 
     def set_model(self, inp, road=None, site=None, keep_view=False):
@@ -186,6 +186,11 @@ class NetworkView(QWidget):
             if c.from_node in self.nodes and c.to_node in self.nodes:
                 a, b = self.nodes[c.from_node], self.nodes[c.to_node]
                 self.links[n] = [(a[0], a[1])] + vert.get(n, []) + [(b[0], b[1])]
+        try:
+            from ..core.design import link_slopes
+            self.link_bed = {n: (-1 if sl < -1e-9 else 1) for n, sl in link_slopes(inp).items()}   # arah menurut elevasi dasar
+        except Exception:
+            self.link_bed = {}
         self.kinds = {}
         for sec, kind in (("WEIRS", "WEIR"), ("ORIFICES", "ORIFICE")):
             for r in inp.rows(sec):
@@ -412,11 +417,12 @@ class NetworkView(QWidget):
             a, b = q[len(q) // 2 - 1], q[len(q) // 2]          # panah arah aliran di tengah
             mid = QPointF((a.x() + b.x()) / 2, (a.y() + b.y()) / 2)
             import math
-            ang = math.atan2(b.y() - a.y(), b.x() - a.x())
+            bed = self.link_bed.get(name, 1)                   # -1 bila dasar saluran turun dari ujung 'to' ke 'from'
+            ang = math.atan2(b.y() - a.y(), b.x() - a.x()) + (math.pi if bed < 0 else 0.0)
             tri = QPolygonF([mid + QPointF(9 * math.cos(ang), 9 * math.sin(ang)),
                              mid + QPointF(-5 * math.cos(ang) + 5 * math.sin(ang), -5 * math.sin(ang) - 5 * math.cos(ang)),
                              mid + QPointF(-5 * math.cos(ang) - 5 * math.sin(ang), -5 * math.sin(ang) + 5 * math.cos(ang))])
-            p.setBrush(QColor(30, 90, 170)); p.setPen(Qt.NoPen); p.drawPolygon(tri); p.setBrush(Qt.NoBrush)
+            p.setBrush(QColor(200, 40, 40) if bed < 0 else QColor(30, 90, 170)); p.setPen(Qt.NoPen); p.drawPolygon(tri); p.setBrush(Qt.NoBrush)
             plen = sum(((q[i + 1].x() - q[i].x()) ** 2 + (q[i + 1].y() - q[i].y()) ** 2) ** 0.5 for i in range(len(q) - 1))
             if self.show["labels"] and (plen > 90 or sel):      # label saluran hanya bila cukup panjang di layar
                 p.setPen(QColor(20, 60, 120)); p.setFont(QFont("Sans", 8)); p.drawText(mid + QPointF(6, -6), name)

@@ -246,7 +246,11 @@ class PropertiesPalette(QWidget):
             up, dn = w.nodes.get(c.from_node), w.nodes.get(c.to_node)
             sl = ((up.invert + c.in_offset) - (dn.invert + c.out_offset)) / c.length * 100 if up and dn and c.length else 0.0
             self._group("Section", [("Shape", f["shape"]), ("Height / diameter (m)", f["depth"]), ("Bottom width (m)", f["width"]), ("Side slope H:V", f["talud"])])
-            self._group("Constraints", [("Length (m)", f["length"]), ("Upstream offset (m)", f["in_offset"]), ("Downstream offset (m)", f["out_offset"]), ("Slope (%)", self._ro(f"{sl:.3f}"))])
+            bu, bd, tu, td = edit.link_tops(w.inp, c.name)
+            rows = [("Length (m)", f["length"]), ("Bed EL upstream (m)", self._ro(f"{bu:.3f}   = junction {c.from_node}")), ("Bed EL downstream (m)", self._ro(f"{bd:.3f}   = junction {c.to_node}")), ("Slope (%)", self._ro(f"{sl:.3f}"))]
+            if abs(c.in_offset) + abs(c.out_offset) > 1e-9:
+                bc = QPushButton(f"Bed is {c.in_offset:.2f} / {c.out_offset:.2f} m off the junctions — connect"); bc.setStyleSheet("color:#b00020;"); bc.clicked.connect(lambda: w.connect_bed_one(c.name)); rows.append(("", bc))
+            self._group("Constraints", rows)
             self._group("Material", [("Manning n", f["n"])])
             self._top_group(c); self._comp_group(c.name)
             if r is not None and c.name in r.link_names:
@@ -301,6 +305,10 @@ class PropertiesPalette(QWidget):
         w = self.win; f = self.fields; rule = w.road.top_rules.get(c.name, ("road", 0.15, 0.0)); rep = Q.top_report(w.inp, w.road, c, w.nodes)
         f["top_mode"] = QComboBox(); [f["top_mode"].addItem(t, k) for k, t in Q.MODES.items()]; f["top_mode"].setCurrentIndex(max(0, list(Q.MODES).index(rule[0]) if rule[0] in Q.MODES else 0))
         f["top_extra"] = self._sp(rule[1], -50, 50, 3, 0.05); f["top_abs"] = self._sp(rule[2], -1e5, 1e5, 3, 0.1)
+        bu, bd, tu, td = edit.link_tops(w.inp, c.name)
+        f["top_up"], f["top_dn"] = self._sp(tu, -1e5, 1e5, 3, 0.05), self._sp(td, -1e5, 1e5, 3, 0.05)
+        bt = QPushButton("Set top to these elevations"); bt.clicked.connect(lambda: w.set_top_elev(c.name, f["top_up"].value(), f["top_dn"].value()))
+        self._group("Top elevation (type it)", [("Top EL upstream (m)", f["top_up"]), ("Top EL downstream (m)", f["top_dn"]), ("", bt), ("", self._ro("Bed stays on the junction inverts; height = top − bed (larger end)."))])
         rows = [("Reference", f["top_mode"]), ("Top above reference (m)", f["top_extra"]), ("Absolute elevation (m)", f["top_abs"])]
         if rep:
             rows += [("Wall top up / down (m)", self._ro(f"{rep['top_up']:.3f} / {rep['top_dn']:.3f}")),
@@ -341,7 +349,7 @@ class RevitUI:
         T = lambda key: (lambda *_: self._tool(key))
         # Modify
         p1 = P("Select"); p1.big("Select", "↖", T("select"), tip="Select / double-click to edit"); p1.big("Region", "▭", T("region"), tip="Drag a rectangle to select"); p1.big("Pan", "✋", T("pan"))
-        p2 = P("Modify"); p2.big("Properties", "P", self.props_selected, "#5b6b7c"); p2.big("Move", "✥", T("move"), "#2e7d32"); p2.big("Delete", "✕", T("delete"), "#c62828"); p2.big("Reverse", "⇄", self.reverse_selected, "#5b6b7c")
+        p2 = P("Modify"); p2.big("Properties", "P", self.props_selected, "#5b6b7c"); p2.big("Move", "✥", T("move"), "#2e7d32"); p2.big("Delete", "✕", T("delete"), "#c62828"); p2.big("Reverse", "⇄", self.reverse_selected, "#5b6b7c"); p2.big("Orient downhill", "↘", self.orient_downhill, "#c62828"); p2.big("Connect beds", "⎯", self.connect_beds_all, "#2e7d32")
         p3 = P("Group"); p3.big("Select all", "∀", self.select_all, "#5b6b7c"); p3.big("Group edit", "GE", self.group_edit, "#2e7d32"); p3.big("Group delete", "GD", self.group_delete, "#c62828")
         p4 = P("History"); p4.stack([("Undo", "↶", self.undo, "#5b6b7c"), ("Redo", "↷", self.redo, "#5b6b7c"), ("History", "≡", self.history_menu, "#5b6b7c"), ("Copy map", "C", self.copy_map, "#5b6b7c")])
         R.add_tab("Modify", [p1, p2, p3, p4])

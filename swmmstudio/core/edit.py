@@ -242,6 +242,58 @@ def reverse_link(inp, name) -> None:
         r[1], r[2] = r[2], r[1]; r[5], r[6] = r[6], r[5]
         return r
     if not inp.update_rows("CONDUITS", fn): raise EditError(f"conduit {name} not found")
+    vr = [r for r in inp.rows("VERTICES") if r and r[0] == name]       # urutan vertex ikut dibalik
+    if len(vr) > 1:
+        coords = [r[1:3] for r in vr][::-1]; it = iter(coords)
+        inp.update_rows("VERTICES", lambda r: [r[0]] + next(it) + r[3:] if r and r[0] == name else None)
+
+
+def connect_beds(inp, names=None) -> list:
+    """Dasar saluran = invert junction di kedua ujung (offset 0), jadi kemiringan murni dari selisih invert junction / panjang.
+    Mengembalikan nama saluran yang offset-nya diubah."""
+    elev = (inp.option("LINK_OFFSETS", "DEPTH") or "DEPTH").upper() == "ELEVATION"
+    nodes, cond = inp.nodes(), inp.conduits(); tg = set(names) if names else set(cond); done = []
+    def fn(r):
+        c = cond.get(r[0])
+        if r[0] not in tg or c is None or c.from_node not in nodes or c.to_node not in nodes: return None
+        up, dn = (nodes[c.from_node].invert, nodes[c.to_node].invert) if elev else (0.0, 0.0)
+        if abs(c.in_offset - up) < 1e-9 and abs(c.out_offset - dn) < 1e-9: return None
+        r = r + ["0"] * (9 - len(r)); r[5], r[6] = f"{up:g}", f"{dn:g}"; done.append(r[0]); return r
+    inp.update_rows("CONDUITS", fn)
+    return done
+
+
+def link_tops(inp, name):
+    """(bed_up, bed_dn, top_up, top_dn): elevasi dasar & puncak dinding di ujung hulu/hilir."""
+    c = inp.conduits().get(name); nodes = inp.nodes()
+    if c is None or c.from_node not in nodes or c.to_node not in nodes: raise EditError(f"conduit {name} not found")
+    elev = (inp.option("LINK_OFFSETS", "DEPTH") or "DEPTH").upper() == "ELEVATION"
+    bu = c.in_offset if elev else nodes[c.from_node].invert + c.in_offset
+    bd = c.out_offset if elev else nodes[c.to_node].invert + c.out_offset
+    return bu, bd, bu + c.depth, bd + c.depth
+
+
+def set_link_top(inp, name, top_up=None, top_dn=None) -> tuple:
+    """Isi elevasi top saluran langsung. Dasar tetap di invert junction; tinggi penampang = top - dasar (di SWMM satu nilai per saluran,
+    jadi bila kedua ujung diisi dipakai yang terbesar). Mengembalikan (tinggi, top_up_hasil, top_dn_hasil)."""
+    connect_beds(inp, [name])
+    bu, bd, _, _ = link_tops(inp, name)
+    hs = [t - b for t, b in ((top_up, bu), (top_dn, bd)) if t is not None]
+    if not hs: raise EditError("enter at least one top elevation")
+    h = max(hs)
+    if h < 0.05: raise EditError(f"top elevation is only {h:.3f} m above the channel bed (min 0.05 m)")
+    set_link(inp, name, depth=h)
+    from .design import sync_node_depths
+    sync_node_depths(inp)
+    return h, bu + h, bd + h
+
+
+def orient_downhill(inp, tol: float = 1e-9) -> list:
+    """Balik semua saluran yang dasarnya turun dari node 'to' ke node 'from' sehingga arah model = arah elevasi dasar."""
+    from .design import link_slopes
+    bad = [n for n, sl in link_slopes(inp).items() if sl < -tol]
+    for n in bad: reverse_link(inp, n)
+    return bad
 
 
 def set_rain(inp, intensity_mm_h: float, duration_min: float = 60) -> dict:

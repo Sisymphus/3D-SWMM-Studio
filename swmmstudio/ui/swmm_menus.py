@@ -77,7 +77,7 @@ class SwmmMenus:
         act(m, "Copy map to clipboard", self.copy_map, "Ctrl+C"); m.addSeparator()
         act(m, "Select Object", lambda: self._tool("select")); act(m, "Select Region", lambda: self._tool("region")); act(m, "Select All", self.select_all, "Ctrl+A")
         act(m, "Find Object…", self.find_object, "Ctrl+F"); m.addSeparator()
-        act(m, "Edit Object…", self.props_selected, "F2"); act(m, "Delete Object\tDel", self.delete_selected); act(m, "Reverse selected channel", self.reverse_selected); m.addSeparator()
+        act(m, "Edit Object…", self.props_selected, "F2"); act(m, "Delete Object\tDel", self.delete_selected); act(m, "Reverse selected channel", self.reverse_selected); act(m, "Orient all channels downhill", self.orient_downhill); act(m, "Connect channel beds to junction inverts", self.connect_beds_all); m.addSeparator()
         act(m, "Group Edit…", self.group_edit); act(m, "Group Delete", self.group_delete)
         # ---- View
         m = mb.addMenu("&View")
