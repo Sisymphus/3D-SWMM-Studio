@@ -195,3 +195,11 @@ Click a catchment (inside it or on its green dot): the Properties palette shows 
 
 ## Reservoir inlets without a drawn channel
 A channel only has to end at the reservoir edge: give that node the role *Outlet to reservoir* (RES_IN, `RI_*`). The app creates a 1 m connector `CIN_<node>` to the nearest reservoir automatically (also before each run). The connector is not drawn and is excluded from the Problems panel, the precast tables and the quantities. The reservoir outlet is NOT automatic, because it is the hydraulic control of the reservoir.
+
+## Width limit near roads
+Precast dialog: *Max channel width* (e.g. 3 m), *Max channels per road* (2 = one each side) and *Max wall height*. With a width limit the extra capacity comes from wall height (shown as ADD), never from width; the wall is not raised above ground + top margin unless the channel already stands proud. If one or two channels per road are still not enough, the flow must be diverted to an additional route (new outfall) - see `core/precast.choose_limited`.
+
+## More room for the canvas
+- **F11** = focus mode (hides side panels, ribbon and toolbars; press again to restore). View tab: *Focus canvas*, *Collapse ribbon*, *Edit toolbar*.
+- Double-click a ribbon tab to collapse/pin the ribbon. On screens shorter than 900 px it starts auto-hidden: click a tab to open it, it closes again when the mouse leaves.
+- On laptop screens (< 1700 px wide) Project Browser and Properties share one column as tabs.

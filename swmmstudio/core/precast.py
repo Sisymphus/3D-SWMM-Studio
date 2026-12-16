@@ -39,6 +39,28 @@ def choose(q, n, s, H_req, tgt=0.99, max_units=MAX_UNITS):
     return best[1]
 
 
+def choose_limited(q, n, s, H_req, tgt=0.95, wmax=3.0, nmax=2, hmax=3.5, hstep=0.25):
+    """Pilih saluran dengan lebar tiap unit <= wmax (mis. 3 m di tepi jalan) dan paling banyak nmax saluran (mis. 2 = kiri + kanan jalan).
+    Kapasitas dinaikkan dengan TINGGI dinding (tambahan di atas tinggi katalog, sampai hmax), bukan lebar. Urutan: jumlah saluran paling sedikit,
+    lalu tinggi terendah, lalu lebar terkecil. Bila tidak ada yang cukup -> hasil dengan rasio terkecil (flag fits=False)."""
+    best = None; fb = None
+    for nm, B, Hp in CATALOG:
+        if B > wmax + 1e-9: continue
+        Hh = built_height(Hp, H_req)
+        hcap = min(hmax, max(H_req, MIN_H)); hs = [Hh]; h = Hp      # dinding tidak boleh melebihi top (tanah/jalan + lebihan) kecuali saluran menonjol; tinggi paling banyak hmax
+        while h < hcap - 1e-9:
+            h = round(min(h + hstep, hcap), 3); hs.append(h)
+        for nb in range(1, nmax + 1):
+            for Hx in hs:
+                r = q / qfull(B, Hx, n, s, nb) if s > 0 else 9e9
+                d = dict(name=nm, B=B, Hp=Hp, nb=nb, Hh=Hx, add=max(0.0, H_req - Hp, Hx - Hp), cut=max(0.0, Hp - Hx), ratio=r, fits=r <= tgt)
+                if r <= tgt:
+                    key = (nb, Hx, B)
+                    if best is None or key < best[0]: best = (key, d)
+                if fb is None or r < fb["ratio"]: fb = d
+    return best[1] if best else fb
+
+
 def required_height(inp, road, c, nodes, extra=0.15):
     """(H_req, top_el, g_up, g_dn, mode): top datar = tanah tertinggi di dua ujung + lebihan; H = top - dasar terendah (hilir)."""
     from .quantities import _inverts, ground_at_ends
@@ -59,6 +81,7 @@ def fit_table(inp, road, extra=0.15):
         m = match(c.width); nb = bar.get(c.name, 1)
         if m:
             nm, B, Hp = m; Hh = built_height(Hp, H); add = max(0.0, H - Hp); cut = Hp - Hh
+            if c.depth > Hp + 0.02: Hh = c.depth; add = max(add, c.depth - Hp); cut = 0.0     # dinaikkan untuk kapasitas (lebar dibatasi)
         else:
             nm, B, Hp, Hh, add, cut = "custom", c.width, c.depth, c.depth, 0.0, 0.0
         from .quantities import _inverts
@@ -96,7 +119,7 @@ def apply_sizes(inp, sizes: dict):
     inp.update_rows("XSECTIONS", fn); sync_node_depths(inp)
 
 
-def auto_size(inp, road, res, extra=0.15, tgt=0.99, skip=()):
+def auto_size(inp, road, res, extra=0.15, tgt=0.99, skip=(), wmax=None, nmax=2, hmax=3.5):
     """Pilih unit precast untuk semua saluran persegi terbuka dari debit puncak hasil simulasi. -> {saluran: dict hasil choose}."""
     from .design import link_slopes
     from .reservoir import virtual_links
@@ -104,7 +127,8 @@ def auto_size(inp, road, res, extra=0.15, tgt=0.99, skip=()):
     for c in inp.conduits().values():
         if c.name in skip or c.shape.upper() != "RECT_OPEN" or c.name not in res.link_names or sl.get(c.name, 0) <= 1e-6: continue
         H = required_height(inp, road, c, nodes, extra)[0]
-        out[c.name] = choose(res.max_flow(c.name), c.roughness, sl[c.name], H, tgt)
+        q = res.max_flow(c.name)
+        out[c.name] = choose_limited(q, c.roughness, sl[c.name], H, tgt, wmax, nmax, hmax) if wmax else choose(q, c.roughness, sl[c.name], H, tgt)
     return out
 
 

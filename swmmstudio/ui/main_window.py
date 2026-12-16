@@ -598,12 +598,12 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from .precast_dialog import PrecastDialog
         PrecastDialog(self).exec()
 
-    def precast_autosize(self, extra=0.15):
+    def precast_autosize(self, extra=0.15, wmax=None, nmax=2, hmax=3.5):
         """Pilih unit precast (jumlah paling sedikit, Q/Qfull <= 0.99) dari debit puncak hasil run terakhir; tinggi terpasang mengikuti top (tambah / potong)."""
         from ..core import precast as PC
         if self.inp is None: return
         if self.result is None: self.statusBar().showMessage("Run the simulation first: the units are chosen from the peak discharge"); return
-        sz = PC.auto_size(self.inp, self.road, self.result, extra, 0.99, skip={c for c in self.conduits if c.startswith("CIN_")})
+        sz = PC.auto_size(self.inp, self.road, self.result, extra, 0.95 if wmax else 0.99, skip={c for c in self.conduits if c.startswith("CIN_")}, wmax=wmax, nmax=nmax, hmax=hmax)
         def go():
             PC.apply_sizes(self.inp, {l: (v["B"], v["Hh"], v["nb"]) for l, v in sz.items()}); PC.set_node_rims(self.inp, self.road, extra)
         if self._edit(go, f"Precast units set on {len(sz)} channels (Ctrl+Z to undo). Run again to check."):

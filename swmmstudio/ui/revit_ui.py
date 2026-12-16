@@ -87,6 +87,22 @@ class Ribbon(QTabWidget):
     def __init__(self):
         super().__init__(); self.setObjectName("ribbonTabs"); self.setFixedHeight(136); self.pages = {}
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); self.setMinimumWidth(0)
+        self.collapsed = False; self.auto = False       # auto: ribbon terlipat otomatis, membuka sementara saat tab diklik lalu menutup lagi
+        self.tabBarDoubleClicked.connect(lambda _i: self.set_collapsed(not self.collapsed, auto=False)); self.tabBarClicked.connect(self._tab_click)
+
+    def set_collapsed(self, on: bool, auto=None):
+        """Lipat ribbon jadi satu baris tab (klik 2x tab / tombol Ribbon / F11) supaya canvas lebih besar."""
+        if auto is not None: self.auto = auto
+        self.collapsed = on; self.setFixedHeight(self.tabBar().sizeHint().height() + 4 if on else 136)
+
+    def _tab_click(self, _i):
+        if self.collapsed: self.set_collapsed(False, auto=self.auto)
+
+    def leaveEvent(self, e):
+        if self.auto and not self.collapsed:
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(700, lambda: self.set_collapsed(True) if (self.auto and not self.underMouse()) else None)
+        super().leaveEvent(e)
 
     def add_tab(self, name, panels):
         page = QWidget(); h = QHBoxLayout(page); h.setContentsMargins(4, 2, 4, 0); h.setSpacing(0)
@@ -462,6 +478,9 @@ class RevitUI:
         v2 = P("Windows"); v2.big("Tile", "▦", self.win_tile, "#5b6b7c"); v2.big("Cascade", "❐", self.win_cascade, "#5b6b7c"); v2.big("Close\nall", "✕", self.win_close_all, "#c62828")
         v3 = P("Interface"); v3.big("Project\nBrowser", "PB", lambda on: hasattr(self, "dock_browser") and self.dock_browser.setVisible(on), "#5b6b7c", checkable=True).setChecked(True)
         v3.big("Properties", "Pr", lambda on: hasattr(self, "dock_props") and self.dock_props.setVisible(on), "#5b6b7c", checkable=True).setChecked(True)
+        v3.big("Focus\ncanvas", "⛶", lambda: self.toggle_focus(), "#2e7d32")
+        v3.big("Collapse\nribbon", "▭", lambda: self.ribbon.set_collapsed(not self.ribbon.collapsed), "#5b6b7c")
+        v3.big("Edit\ntoolbar", "Ed", lambda on: self.net_panel.box_edit.setVisible(on), "#5b6b7c", checkable=True).setChecked(True)
         v3.big("Classic\nmenus", "☰", lambda on: self.menuBar().setVisible(on), "#5b6b7c", checkable=True)
         v3.big("Map\ndisplay", "M", self.map_options, "#5b6b7c")
         R.add_tab("View", [v1, v2, v3])
@@ -477,14 +496,15 @@ class RevitUI:
         # ----- docks
         self.browser = ProjectBrowser(self); self.props = PropertiesPalette(self)
         self.dock_browser = QDockWidget("Project Browser", self); self.dock_browser.setWidget(self.browser); self.addDockWidget(Qt.LeftDockWidgetArea, self.dock_browser)
-        self.dock_props = QDockWidget("Properties", self); self.dock_props.setWidget(self.props); self.dock_props.setMinimumWidth(320); self.addDockWidget(Qt.RightDockWidgetArea, self.dock_props)
+        self.dock_props = QDockWidget("Properties", self); self.dock_props.setWidget(self.props); self.dock_props.setMinimumWidth(240); self.addDockWidget(Qt.RightDockWidgetArea, self.dock_props)
         from .problems_panel import ProblemsPanel
         self.dock_problems = QDockWidget("Problems (flooding / capacity)", self); self.dock_problems.setWidget(ProblemsPanel(self)); self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_problems); self.dock_problems.hide()
-        self.resizeDocks([self.dock_props, self.dock_browser], [380, 230], Qt.Horizontal)
+        self.resizeDocks([self.dock_props, self.dock_browser], [280, 160], Qt.Horizontal)
         self.menuBar().setVisible(False)   # tampilan Revit: tanpa menu klasik (bisa dinyalakan di View → Classic menus)
         self.anim_setup(); self._init_geometry(); self._ui_last = None; self.refresh_ui()
         from PySide6.QtGui import QShortcut, QKeySequence
         QShortcut(QKeySequence("F6"), self, activated=self.anim_toggle)
+        QShortcut(QKeySequence("F11"), self, activated=self.toggle_focus)
         from .keys import KeyManager
         self.keys = KeyManager(self)
         from PySide6.QtCore import QTimer
@@ -496,14 +516,43 @@ class RevitUI:
         g = (self.screen() or QApplication.primaryScreen()).availableGeometry()
         self.resize(min(1500, int(g.width() * 0.92)), min(900, int(g.height() * 0.92)))
         qs = QSettings("SWMMStudio", "SWMMStudio"); geo = qs.value("window/geometry"); st = qs.value("window/state")
+        fresh = qs.value("ui/layout", 0, type=int) < 3          # layout baru (canvas lebih besar): abaikan state lama sekali
+        if fresh: geo = st = None
         if geo is not None: self.restoreGeometry(geo)
         if st is not None: self.restoreState(st)
         if qs.value("window/maximized", True, type=bool) or geo is None: self.setWindowState(self.windowState() | Qt.WindowMaximized)
-        self.dock_browser.setMinimumWidth(140); self.dock_props.setMinimumWidth(280)
+        qs.setValue("ui/layout", 3)
+        if fresh and g.height() < 900: self.ribbon.set_collapsed(True, auto=True); self.statusBar().showMessage("Ribbon auto-hides to give the canvas more room: click a tab to open it, double-click a tab to pin it. F11 = focus mode.", 12000)
+        self.dock_browser.setMinimumWidth(120); self.dock_props.setMinimumWidth(240)
+        if fresh and g.width() < 1700:      # layar laptop: Project Browser jadi tab di samping Properties -> satu kolom saja
+            self.addDockWidget(Qt.RightDockWidgetArea, self.dock_browser); self.tabifyDockWidget(self.dock_browser, self.dock_props); self.dock_props.raise_()
         self.dock_browser.setObjectName('dockBrowser'); self.dock_props.setObjectName('dockProps')
-        if geo is None or st is None: self.resizeDocks([self.dock_browser, self.dock_props], [170, 290], Qt.Horizontal)
+        if geo is None or st is None: self.resizeDocks([self.dock_props if g.width() < 1700 else self.dock_browser, self.dock_props], [270, 270], Qt.Horizontal)
         self.dock_browser.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.dock_props.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+
+    def toggle_focus(self, on=None):
+        """Mode fokus (F11): sembunyikan panel samping, bawah, ribbon dan toolbar; canvas memenuhi jendela. Panggil lagi untuk kembali."""
+        on = (not getattr(self, "_focus", False)) if on is None else on
+        if on == getattr(self, "_focus", False): return
+        docks = [d for d in self.findChildren(QDockWidget)]
+        if on:
+            self._focus_state = ([d for d in docks if d.isVisible()], self.ribbon.collapsed, self.net_panel_bars_visible())
+            for d in self._focus_state[0]: d.hide()
+            self.ribbon.set_collapsed(True); self.net_panel_bars(False)
+        else:
+            vis, col, bars = self._focus_state
+            for d in vis: d.show()
+            self.ribbon.set_collapsed(col); self.net_panel_bars(bars)
+        self._focus = on; self.statusBar().showMessage("Focus mode ON - F11 to return" if on else "Focus mode off", 4000)
+
+    def net_panel_bars(self, on: bool):
+        v = self.net_panel
+        for n in ("box_edit", "box_view"):
+            if hasattr(v, n): getattr(v, n).setVisible(on)
+
+    def net_panel_bars_visible(self) -> bool:
+        return not hasattr(self.net_panel, "box_edit") or self.net_panel.box_edit.isVisible()
 
     def save_geometry(self):
         from PySide6.QtCore import QSettings

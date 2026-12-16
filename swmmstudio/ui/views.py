@@ -624,6 +624,11 @@ class NetworkPanel(QWidget):
             b.toggled.connect(lambda on, k=key: on and self.set_tool(k)); ebar.addWidget(_fit_btn(b))
         self.tool_btn["select"].setChecked(True)
         ebar.addStretch(); self.box_edit = _hscroll(self.bar_edit); lay.addWidget(self.box_edit); lay.addWidget(view, 1)
+        compact = "QPushButton{padding:2px 9px;min-height:20px;max-height:24px} QComboBox{min-height:20px;max-height:24px} QLineEdit{min-height:20px;max-height:24px} QCheckBox{spacing:3px}"
+        for b_ in (self.bar_view, self.bar_edit):          # toolbar dipadatkan supaya canvas lebih tinggi
+            b_.setStyleSheet(compact); b_.layout().setContentsMargins(6, 0, 6, 0); b_.ensurePolished()
+        for box_, b_ in ((self.box_view, self.bar_view), (self.box_edit, self.bar_edit)):
+            box_.setFixedHeight(b_.sizeHint().height() + 12)   # +12: ruang scrollbar horizontal bila jendela sempit
         view.scale_changed.connect(self._show_scale)
 
     def set_tool(self, key):

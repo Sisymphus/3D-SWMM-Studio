@@ -180,3 +180,11 @@ Pilih alat **Link catchment** (tab Drainage atau Edit bar). Klik catchment (di d
 
 ## Inlet reservoir tanpa saluran sampai ke dalam
 Saluran cukup berhenti di tepi reservoir. Beri node itu peran *Outlet to reservoir* (RES_IN, nama `RI_*`); aplikasi membuat penghubung `CIN_<node>` 1 m ke reservoir terdekat secara otomatis (juga sebelum simulasi). Penghubung ini tidak digambar dan tidak masuk Problems, tabel precast, maupun quantity. Outlet reservoir tidak otomatis karena itu pengontrol debit keluar.
+
+## Batas lebar saluran di tepi jalan
+Dialog Precast: *Max channel width* (mis. 3 m), *Max channels per road* (2 = kiri dan kanan jalan), *Max wall height*. Kapasitas tambahan diambil dari tinggi dinding (kolom ADD), bukan lebar; dinding tidak dinaikkan melebihi tanah + lebihan top kecuali saluran memang menonjol. Kalau 1-2 saluran per jalan masih kurang, debit harus dialihkan lewat jalur tambahan (outfall baru).
+
+## Layar utama lebih luas
+- **F11** = mode fokus (panel samping, ribbon, dan toolbar disembunyikan; tekan lagi untuk kembali). Tab View: *Focus canvas*, *Collapse ribbon*, *Edit toolbar*.
+- Klik 2x tab ribbon untuk melipat / mengunci ribbon. Di layar yang tingginya < 900 px ribbon mulai dalam mode auto-hide: klik tab untuk membuka, menutup sendiri saat mouse keluar.
+- Di layar laptop (< 1700 px) Project Browser dan Properties digabung jadi tab dalam satu kolom.

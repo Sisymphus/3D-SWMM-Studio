@@ -17,6 +17,12 @@ class PrecastDialog(QDialog):
         self.only = QCheckBox("Only channels with ADD / CUT / proud"); self.only.toggled.connect(self.recalc)
         for w_ in (QLabel("Top above ground / road (m)"), self.extra, self.only): h.addWidget(w_)
         h.addStretch(); v.addLayout(h); self.extra.valueChanged.connect(self.recalc)
+        h2 = QHBoxLayout()
+        self.wmax = QDoubleSpinBox(); self.wmax.setRange(0, 50); self.wmax.setDecimals(2); self.wmax.setValue(0); self.wmax.setSpecialValueText("no limit")
+        self.nmax = QDoubleSpinBox(); self.nmax.setRange(1, 8); self.nmax.setDecimals(0); self.nmax.setValue(2)
+        self.hmax = QDoubleSpinBox(); self.hmax.setRange(1, 10); self.hmax.setDecimals(2); self.hmax.setValue(3.5)
+        for w_ in (QLabel("Max channel width (m)"), self.wmax, QLabel("Max channels per road (both sides)"), self.nmax, QLabel("Max wall height (m)"), self.hmax): h2.addWidget(w_)
+        h2.addStretch(); v.addLayout(h2)
         self.sum = QLabel(""); self.sum.setStyleSheet("font-weight:bold;"); v.addWidget(self.sum)
         self.tb = QTableWidget(0, len(HEAD)); self.tb.setHorizontalHeaderLabels(HEAD); self.tb.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.tb.setEditTriggers(QTableWidget.NoEditTriggers); self.tb.setSortingEnabled(False); v.addWidget(self.tb, 1)
@@ -46,7 +52,7 @@ class PrecastDialog(QDialog):
                 self.tb.setItem(i, j, it)
 
     def autosize(self):
-        self.win.precast_autosize(self.extra.value()); self.recalc()
+        self.win.precast_autosize(self.extra.value(), self.wmax.value() or None, int(self.nmax.value()), self.hmax.value()); self.recalc()
 
     def export(self):
         p = QFileDialog.getSaveFileName(self, "Export precast fit", "precast_fit.csv", "CSV (*.csv)")[0]
