@@ -225,6 +225,7 @@ class Canvas(QWidget):
 
 # ------------------------------------------------------------------ panel (toolbar + canvas)
 class View3D(QWidget):
+    show_chambers = False
     def __init__(self, win):
         super().__init__(); self.win = win; self.scene = None; self.dirty = True; self.has_frame = False
         self.vexag, self.ortho, self.wire, self.labels, self.show_water, self.show_catch, self.show_backdrop, self.show_time = 5.0, False, False, True, True, True, True, True
@@ -241,6 +242,7 @@ class View3D(QWidget):
         def chk(text, attr, tip=""):
             c = QCheckBox(text); c.setChecked(getattr(self, attr)); c.setToolTip(tip); c.toggled.connect(lambda on, a=attr: self._set(a, on)); self.chks[attr] = c; h.addWidget(c); return c
         chk("Ortho", "ortho"); chk("Water", "show_water"); chk("Labels", "labels"); chk("Catchments", "show_catch"); chk("Backdrop", "show_backdrop"); chk("Wireframe", "wire"); chk("Capacity colors", "color_cap", "After a run: green < 0.8, orange 0.8-1.0 (near capacity), red >= 1.0 or flooding (Q/Qfull of the whole channel, all parallel units)")
+        chk("Chambers", "show_chambers", "Junction chamber boxes (flooded nodes are always marked red)")
         chk("Terrain", "show_terrain", "Ground surface from the DEM (Ground from DEM) or from the node ground elevations, coloured by elevation with hillshade")
         chk("Rain", "rain_on", "Rain animation that follows the rain gage time series while the simulation plays"); chk("Flow particles", "particles_on", "Moving particles in the channels (speed and direction from the simulation)")
         h.addWidget(QLabel("Vertical ×")); self.sp = QDoubleSpinBox(); self.sp.setRange(1, 100); self.sp.setValue(self.vexag); self.sp.setSingleStep(1); self.sp.setToolTip("Vertical exaggeration — elevations are small compared to plan dimensions")
@@ -288,7 +290,7 @@ class View3D(QWidget):
         setattr(self, attr, val)
         if attr == "vexag": self._water_dirty = True
         if attr in ("show_water",): self._water_dirty = True
-        if attr in ("show_catch", "show_terrain"): self.dirty = True; self.ensure()
+        if attr in ("show_catch", "show_terrain", "show_chambers"): self.dirty = True; self.ensure()
         self.canvas.update()
 
     def _ground_changed(self, val):
@@ -396,11 +398,12 @@ class View3D(QWidget):
             if n.kind == "JUNCTION":
                 hw = max(nsz, w_of[name] + 0.5) / 2; x, y = n.x - cx, n.y - cy; ztop = z + max(n.max_depth, 0.3)
                 corners = [(x - hw, y - hw), (x + hw, y - hw), (x + hw, y + hw), (x - hw, y + hw)]
-                for i in range(4):
-                    (xa, ya), (xb, yb) = corners[i], corners[(i + 1) % 4]; q = _quad((xa, ya, z - 0.15), (xb, yb, z - 0.15), (xb, yb, ztop), (xa, ya, ztop))
-                    sc.add(q, _shade(q, (225, 60, 55, 255) if name in flooded else (165, 170, 178, 255), 120), name)
-                sc.lines.append((np.array([[*cn, ztop] for cn in corners + [corners[0]]]), (70, 75, 85, 255), 1.4))
-                sc.nodes_w.append(dict(name=name, kind="J", x=x, y=y, z=z, hw=hw, ztop=ztop))
+                if self.show_chambers or name in flooded:        # kotak chamber default mati (mengganggu); node banjir tetap ditandai merah
+                    for i in range(4):
+                        (xa, ya), (xb, yb) = corners[i], corners[(i + 1) % 4]; q = _quad((xa, ya, z - 0.15), (xb, yb, z - 0.15), (xb, yb, ztop), (xa, ya, ztop))
+                        sc.add(q, _shade(q, (225, 60, 55, 255) if name in flooded else (165, 170, 178, 255), 120), name)
+                    sc.lines.append((np.array([[*cn, ztop] for cn in corners + [corners[0]]]), (70, 75, 85, 255), 1.4))
+                sc.nodes_w.append(dict(name=name, kind="J", x=x, y=y, z=z, hw=hw, ztop=ztop)); sc.flooded = flooded
                 if self.labels_for(len(nodes)): sc.labels.append((np.array([x, y, ztop + 0.3]), name))
             elif n.kind == "OUTFALL":
                 hw = nsz * 0.7; x, y = n.x - cx, n.y - cy; ztop = z + 0.8
@@ -561,6 +564,7 @@ class View3D(QWidget):
             dpt = float(depth[i])
             if dpt < 0.003: continue
             if nw["kind"] == "J":
+                if not self.show_chambers and nw["name"] not in getattr(sc, "flooded", ()): continue        # air di dalam chamber hanya bila chamber digambar
                 x, y, hw, z = nw["x"], nw["y"], nw["hw"] * 0.94, nw["z"]; zt = z + min(dpt, nw["ztop"] - z)
                 c4 = [(x - hw, y - hw), (x + hw, y - hw), (x + hw, y + hw), (x - hw, y + hw)]
                 for k in range(4): (xa, ya), (xb, yb) = c4[k], c4[(k + 1) % 4]; quads.append(_quad((xa, ya, z), (xb, yb, z), (xb, yb, zt), (xa, ya, zt))); cols.append(WC)

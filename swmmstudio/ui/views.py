@@ -143,6 +143,7 @@ class ProfileView(_Base):
 class NetworkView(QWidget):
     """Peta 2D jaringan: catchment, as jalan, saluran (dgn arah aliran), node. Roda mouse = zoom, drag = geser."""
     cursor_moved = Signal(float, float, str)      # x, y dunia (sudah di-snap bila aktif), keterangan snap
+    row_clash_changed = Signal(list)              # [(saluran, jenis, m2)] tabrakan saluran vs trotoar / utility
     scale_changed = Signal(float)                 # penyebut skala (1:N)
     region_selected = Signal(object, object)       # sets of node names, link names
     picked = Signal(float, float)                 # titik yang diklik (koordinat dunia)
@@ -215,9 +216,37 @@ class NetworkView(QWidget):
         for r in inp.rows("POLYGONS"):
             self.polys.setdefault(r[0], []).append((float(r[1]), float(r[2])))
         self.roads = [r.centerline for r in road.roads.values() if r.centerline] if road else []
+        self.inp_ref = inp; self._row_sig = None; self._build_row_paths(road); self.row_clash_changed.emit(getattr(self, 'row_clash_rows', []))
         self._rebuild_snap()
         if keep_view and self._moved: self.update(); return
         self._moved = False; self.fit(); self.update(); self._emit_scale()
+
+    _ROW_COL = {"RD_ASPAL": "#5d6066", "RD_MEDIAN": "#3f8f4f", "RD_KANSTIN": "#d8d8d8", "RD_PAVING": "#c98f55", "RD_TAMAN": "#7fc27f",
+                "RD_SALURAN": "#3d7fd1", "RD_UTILITY": "#b9b56e"}
+
+    def _build_row_paths(self, road):
+        """Poligon ROW penuh (skala sebenarnya) sebagai QPainterPath dalam koordinat dunia; dihitung ulang hanya bila geometri jalan berubah."""
+        from PySide6.QtGui import QPainterPath
+        sig = tuple((n, len(r.centerline), str(r.row_runs)) for n, r in road.roads.items()) if road else ()
+        if sig == getattr(self, "_row_sig", None): return
+        self._row_sig = sig; self.row_paths = []; self.row_batas = QPainterPath(); self.row_plain = list(self.roads)
+        if not road or not any(r.row_runs for r in road.roads.values()): return
+        try:
+            from ..core import row_sections as RS
+            zones, edges = RS.project_zones(road)
+            self.row_clash_rows, cg = RS.clashes(zones, self.inp_ref) if getattr(self, "inp_ref", None) else ([], {})
+        except Exception: return
+        for lay in ("RD_UTILITY", "RD_TAMAN", "RD_SALURAN", "RD_PAVING", "RD_KANSTIN", "RD_ASPAL", "RD_MEDIAN"):
+            pa = QPainterPath()
+            for g in zones.get(lay, []):
+                for ring in [g.exterior] + list(g.interiors):
+                    pa.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring.coords])); pa.closeSubpath()
+            self.row_paths.append((QColor(self._ROW_COL[lay]), pa))
+        for e in edges:
+            pa = QPolygonF([QPointF(x, y) for x, y in e]); self.row_batas.addPolygon(pa)
+        self.row_plain = [r.centerline for r in road.roads.values() if r.centerline and not r.row_runs]
+        self.row_clash = QPainterPath()
+        for g in sum(cg.values(), []): self.row_clash.addPolygon(QPolygonF([QPointF(x, y) for x, y in g.exterior.coords])); self.row_clash.closeSubpath()
 
     # ------------------------------------------------------------------ snap / skala / koordinat
     def _rebuild_snap(self):
@@ -403,7 +432,14 @@ class NetworkView(QWidget):
             p.drawText(br.center() + QPointF(-30, -12), f"{name} reservoir")
             if fill: p.setFont(QFont("Sans", 8)); p.drawText(br.center() + QPointF(-30, 2), f"h = {fill[0]:.2f} m  ({fill[1] * 100:.0f}%)")
         p.setBrush(Qt.NoBrush)
-        for cl in (self.roads if self.show["roads"] else ()):
+        if self.show["roads"] and getattr(self, "row_paths", None):
+            p.save(); p.translate(self.ox, self.oy); p.scale(self.s, -self.s)    # dunia -> layar: ROW tergambar sesuai skala (m)
+            p.setPen(Qt.NoPen)
+            for col, pa in self.row_paths: p.setBrush(col); p.drawPath(pa)
+            p.setBrush(Qt.NoBrush); pen = QPen(QColor(200, 60, 60), 1, Qt.DashLine); pen.setCosmetic(True); p.setPen(pen); p.drawPath(self.row_batas)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(255, 0, 0, 200)); p.drawPath(self.row_clash)       # tabrakan saluran vs trotoar / utility
+            p.restore()
+        for cl in (getattr(self, "row_plain", self.roads) if self.show["roads"] else ()):
             p.setPen(QPen(QColor(150, 130, 100), 6, Qt.SolidLine, Qt.RoundCap)); p.drawPolyline(QPolygonF([self.W(x, y) for x, y in cl]))
             p.setPen(QPen(QColor(235, 225, 205), 3, Qt.SolidLine, Qt.RoundCap)); p.drawPolyline(QPolygonF([self.W(x, y) for x, y in cl]))
         for name, pts in (self.links.items() if self.show["links"] else ()):

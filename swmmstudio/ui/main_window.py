@@ -616,6 +616,26 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from .study_dialogs import CalibDialog
         CalibDialog(self).exec()
 
+    def family_manager(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .family_dialog import FamilyDialog
+        FamilyDialog(self).exec()
+
+    def family_schedule(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .revit_extras import ScheduleDialog
+        ScheduleDialog(self).exec()
+
+    def color_by_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .revit_extras import ColorByDialog
+        d = ColorByDialog(self); d.setModal(False); d.show(); self._colorby = d
+
+    def callout_dialog(self):
+        if self.inp is None or not self.road.roads: self.statusBar().showMessage("Needs a model with roads"); return
+        from .revit_extras import CalloutDialog
+        CalloutDialog(self).exec()
+
     def package_project(self):
         if self.inp is None or not self._ensure_saved(): return
         from ..core import package as PK

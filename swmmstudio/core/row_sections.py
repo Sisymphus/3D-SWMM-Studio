@@ -17,12 +17,12 @@ def _tpl(median, aspal, kerb, paving, taman, saluran, slope):
             ("PAVING BLOCK", paving, "RD_PAVING"), ("TAMAN", taman, "RD_TAMAN"), ("SALURAN", saluran, "RD_SALURAN"),
             ("SLOPE TAMAN UTILITY", slope, "RD_UTILITY")]
 
-TEMPLATES = {
-    "ROW 60": _tpl(12.5, 10.0, 0.2, 1.0, 0.6, 4.0, 1.7),     # 12.5+10+1.8+4+1.7 = 30
-    "ROW 50": _tpl(4.5, 10.8, 0.2, 1.8, 1.0, 4.0, 2.7),      # = 25
-    "ROW 32": _tpl(2.25, 9.0, 0.2, 0.9, 0.4, 2.0, 1.25),     # = 16
-    "ROW 23": _tpl(0.0, 7.0, 0.2, 0.9, 0.4, 1.0, 2.0),       # = 11.5 (tanpa median, cat marka)
-    "ROW 26": _tpl(0.0, 8.0, 0.2, 0.9, 0.4, 1.5, 2.0),       # ASUMSI (template tidak diberikan)
+TEMPLATES = {      # dari gambar DENAH JALAN ROW (setengah lebar, m). Total tiap blok sesuai dimensi gambar; pembagian kanstin/paving/taman di dalam blok diukur dari piksel gambar (perkiraan) -> edit lewat Family Manager
+    "ROW 60": _tpl(12.5, 10.0, 0.2, 1.1, 0.5, 4.0, 1.7),     # 12.5+10+1.8+4+1.7 = 30
+    "ROW 50": _tpl(4.5, 10.8, 0.2, 1.3, 1.5, 4.0, 2.7),      # = 25
+    "ROW 32": _tpl(2.25, 9.0, 0.2, 1.0, 0.3, 2.0, 1.25),     # = 16
+    "ROW 23": _tpl(0.0, 7.0, 0.2, 1.0, 0.3, 1.0, 2.0),       # = 11.5 (tanpa median, cat marka)
+    "ROW 26": _tpl(0.0, 8.0, 0.2, 0.9, 0.4, 1.5, 2.0),       # ASUMSI (gambar tidak diberikan)
 }
 LAYER_COLOR = {"RD_MEDIAN": 3, "RD_ASPAL": 8, "RD_KANSTIN": 7, "RD_PAVING": 30, "RD_TAMAN": 82,
                "RD_SALURAN": 5, "RD_UTILITY": 52, "RD_ROW_BATAS": 1, "RD_AS": 9, "RD_TEKS": 2}
@@ -119,6 +119,65 @@ def build_zones(roads):
         if lay != "RD_ASPAL" and asp is not None: u = u.difference(asp)
         out[lay] = [g for g in (getattr(u, "geoms", [u])) if g.geom_type == "Polygon" and g.area > 0.05]
     return out, asp, edges, row_edges
+
+
+_KIND_LAYER = {"MEDIAN": "RD_MEDIAN", "ASPAL": "RD_ASPAL", "KANSTIN": "RD_KANSTIN", "BAHU": "RD_KANSTIN", "PAVING BLOCK": "RD_PAVING",
+               "TROTOAR": "RD_PAVING", "TAMAN": "RD_TAMAN", "SALURAN": "RD_SALURAN", "SLOPE TAMAN UTILITY": "RD_UTILITY", "UTILITY": "RD_UTILITY", "LAIN": "RD_TAMAN"}
+
+
+def project_zones(road):
+    """Strip ROW penuh semua jalan di RoadProject yang punya row_runs. Lebar tiap strip diambil dari road.xs[kelas] (bisa diedit,
+    kiri/kanan boleh beda, lebar 0 = tidak ada), bila belum diedit dari TEMPLATES. -> ({layer: [Polygon]}, [garis batas ROW])."""
+    from shapely.geometry import LineString
+    from shapely.ops import substring, unary_union
+    from . import xs as XSM
+    zones = defaultdict(list); rowe = []; xsc = {}
+    def xs_of(cls):
+        if cls not in xsc: xsc[cls] = XSM.XS.from_dict(road.xs[cls]) if cls in road.xs else XSM.from_template(cls)
+        return xsc[cls]
+    for r in road.roads.values():
+        if len(r.centerline) < 2 or not r.row_runs: continue
+        ls = LineString([tuple(p) for p in r.centerline])
+        for d0, d1, cls in r.row_runs:
+            if d1 - d0 < 1: continue
+            sub = substring(ls, d0, d1)
+            if sub.length < 1 or sub.geom_type != "LineString": continue
+            x = xs_of(cls)
+            for side, sg in (("L", 1), ("R", -1)):
+                a = 0.0
+                for k, w, *_ in x.half(side):
+                    w = float(w)
+                    if w <= 0: continue
+                    zones[_KIND_LAYER.get(k, "RD_TAMAN")].append(_band(sub, a, a + w, sg)); a += w
+                try: rowe.append(sub.offset_curve(sg * a, join_style=2, mitre_limit=3.0))
+                except Exception: pass
+    asp = unary_union(zones["RD_ASPAL"]) if zones["RD_ASPAL"] else None
+    out = {}
+    for lay, gs in zones.items():
+        u = unary_union([g for g in gs if not g.is_empty])
+        if lay not in ("RD_ASPAL", "RD_MEDIAN") and asp is not None: u = u.difference(asp)
+        out[lay] = [g for g in getattr(u, "geoms", [u]) if g.geom_type == "Polygon" and g.area > 0.05]
+    return out, [list(l.coords) for g in rowe for l in _lines(g)]
+
+
+def clashes(zones, inp, wall=0.15, min_area=0.05):
+    """Saluran yang menabrak trotoar (kanstin/paving) atau utility. -> (tabel [(link, 'TROTOAR'|'UTILITY', m2)], {jenis: [Polygon]})."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    from .reservoir import virtual_links
+    kinds = {"TROTOAR": unary_union(zones.get("RD_PAVING", []) + zones.get("RD_KANSTIN", [])), "UTILITY": unary_union(zones.get("RD_UTILITY", []))}
+    nodes, cond = inp.nodes(), inp.conduits(); xs = {r[0]: r for r in inp.rows("XSECTIONS")}; virt = virtual_links(inp); rows = []; geoms = {k: [] for k in kinds}
+    for l, c in cond.items():
+        if l in virt or c.from_node not in nodes or c.to_node not in nodes: continue
+        try: b = float(xs[l][3]) * max(int(float(xs[l][6])), 1) if len(xs[l]) > 6 else float(xs[l][3])
+        except Exception: continue
+        a, z = nodes[c.from_node], nodes[c.to_node]
+        fp = LineString([(a.x, a.y), (z.x, z.y)]).buffer(b / 2 + wall, cap_style=2)
+        for k, g in kinds.items():
+            if g.is_empty: continue
+            i = fp.intersection(g)
+            if i.area > min_area: rows.append((l, k, round(i.area, 2))); geoms[k] += [q for q in getattr(i, "geoms", [i]) if q.geom_type == "Polygon"]
+    return rows, geoms
 
 
 def _lines(g):

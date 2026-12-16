@@ -272,7 +272,7 @@ class PropertiesPalette(QWidget):
                 bc = QPushButton(f"Bed is {c.in_offset:.2f} / {c.out_offset:.2f} m off the junctions — connect"); bc.setStyleSheet("color:#b00020;"); bc.clicked.connect(lambda: w.connect_bed_one(c.name)); rows.append(("", bc))
             self._group("Constraints", rows)
             self._group("Material", [("Manning n", f["n"])])
-            self._top_group(c); self._precast_group(c); self._comp_group(c.name)
+            self._family_group(c); self._top_group(c); self._precast_group(c); self._comp_group(c.name)
             if r is not None and c.name in r.link_names:
                 i = r.link_names.index(c.name); qf = r.link_fullflow[i]
                 self._group("Results", [("Max flow", self._ro(f"{r.link_flow_max[i]:.4f}")), ("Full flow", self._ro(f"{qf:.4f}")), ("Q / Qfull", self._ro(f"{r.link_flow_max[i] / qf:.2f}" if qf else "—")), ("Max velocity (m/s)", self._ro(f"{r.link_vel_max[i]:.2f}"))])
@@ -335,6 +335,22 @@ class PropertiesPalette(QWidget):
         sl = self._sp(0.2, -100, 100, 3, 0.05); b3 = QPushButton("Set that node's bed by slope (%) from here"); b3.clicked.connect(lambda: w.node_slope_to(node, others.currentData(), sl.value()))
         rows += [("Match to", mt), ("", b1), ("Other node", others), ("", b2), ("Slope (%)", sl), ("", b3)]
         self._group("Channels at this node (bed / top EL)", rows)
+
+    def _family_group(self, c):
+        """Type Selector ala Revit: pilih type Channel / Raise / Phase untuk saluran ini."""
+        from ..core import families as FM
+        w = self.win; fo = w.road.fam_of.get(c.name, {}); cbs = {}
+        for cat in ("Channel", "Raise"):
+            cb = QComboBox(); cb.addItem("(none)", ""); [cb.addItem(n, n) for n in FM.names(w.road, cat)]; cb.setCurrentIndex(max(0, cb.findData(fo.get(cat, "")))); cbs[cat] = cb
+        ph = QComboBox(); [ph.addItem(x) for x in ("New", "Existing", "Demolished")]; ph.setCurrentText(fo.get("Phase", "New"))
+        def go():
+            from .family_dialog import FamilyDialog
+            d = FamilyDialog.__new__(FamilyDialog); d.win = w; w.road.fam_of.setdefault(c.name, {})["Phase"] = ph.currentText()
+            if cbs["Channel"].currentData(): FM.assign(w.road, "Channel", cbs["Channel"].currentData(), [c.name])
+            if cbs["Raise"].currentData(): FM.assign(w.road, "Raise", cbs["Raise"].currentData(), [c.name]); FamilyDialog._raise(d, [c.name], cbs["Raise"].currentData())
+            w.dirty = True; self.refresh()
+        b = QPushButton("Apply types"); b.clicked.connect(go)
+        self._group("Family types (Type Selector)", [("Channel type", cbs["Channel"]), ("Raise type", cbs["Raise"]), ("Phase", ph), ("", b)])
 
     def _top_group(self, c):
         """Seperti 'top constraint' di Revit: tinggi bibir dinding = referensi (jalan / rim node / absolut) + lebihan."""
@@ -466,7 +482,8 @@ class RevitUI:
         i2 = P("Link BIM"); i2.big("IFC\nfootprints", "IFC", self.bim_link_footprints, "#ef6c00", "Link an IFC model as a 2D backdrop (building outlines)")
         i3 = P("Road"); i3.big("Road\ndesign", "RD", self.road_designer, "#00838f", "Road cross-section (ROW) and channel position. Build your own, or import from CAD (DXF) / PDF; create roads from XY or a CAD centreline")
         i4 = P("Terrain"); i4.big("Ground\nfrom DEM", "DEM", self.dem_dialog, "#2e7d32", "Load a DEM (GeoTIFF, ASCII grid, XYZ, DXF) for the 3D terrain and to set node ground elevations")
-        R.add_tab("Insert", [i1, ib, i2, i3, i4])
+        i5 = P("Families"); i5.big("Family\nManager", "FM", self.family_manager, "#00838f", "Road (ROW), Channel and Raise types: edit a type once, every instance follows. Apply a type to selected channels or a road")
+        R.add_tab("Insert", [i1, ib, i2, i3, i4, i5])
         # Analyze
         a1 = P("Simulation"); a1.big("Run", "▶", self.run, "#2e7d32"); a1.big("Options", "⚙", self.sim_options, "#5b6b7c"); a1.big("Check\nmodel", "✓", self.run_audit, "#ef6c00"); a1.big("Check\nCAD input", "CK", self.run_cad_check, "#ef6c00")
         a2 = P("Results on map"); a2.big("Links\nQ/Qfull", "Q", lambda: self._set_legend("links", "qfull"), "#c62828"); a2.big("Nodes\ndepth", "D", lambda: self._set_legend("nodes", "depth"), "#c62828")
@@ -513,7 +530,10 @@ class RevitUI:
         m2 = P("Settings"); m2.big("Preferences", "⚙", self.program_options, "#5b6b7c"); m2.big("Tools", "T", self.configure_tools, "#5b6b7c")
         m3 = P("Help"); m3.big("User\nguide", "?", lambda: self.open_help("UserGuide.chm"), "#5b6b7c"); m3.big("Units", "u", self.help_units, "#5b6b7c")
         m4 = P("Package"); m4.big("Package\nproject", "ZIP", self.package_project, "#ef6c00", "Zip the model, road data, backdrops (and optionally results) into one file to send"); m4.big("Open\npackage", "OPN", self.open_package, "#ef6c00", "Extract a package and open it")
-        R.add_tab("Manage", [m1, m2, m3, m4])
+        m5 = P("Views"); m5.big("Family\nschedule", "SCH", self.family_schedule, "#00838f", "Table of channels with family types, phase, size, ROW class and clashes: sort, filter, save CSV")
+        m5.big("Color by\nparameter", "CLR", self.color_by_dialog, "#00838f", "Color channels by type, phase, size, ROW class or clash; tick values to filter; set Phase (New / Existing / Demolished)")
+        m5.big("Section\ncallout", "SEC", self.callout_dialog, "#00838f", "Cross-section of the ROW (true widths) with the channels cut at a road station")
+        R.add_tab("Manage", [m1, m2, m3, m4, m5])
         # ----- susun pusat: quick bar + ribbon + view tabs
         self.tabs.setObjectName("views"); self.tabs.setDocumentMode(True)
         c = QWidget(); v = QVBoxLayout(c); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); v.addWidget(q); v.addWidget(R); v.addWidget(self.tabs, 1)
@@ -523,7 +543,7 @@ class RevitUI:
         self.dock_browser = QDockWidget("Project Browser", self); self.dock_browser.setWidget(self.browser); self.addDockWidget(Qt.LeftDockWidgetArea, self.dock_browser)
         self.dock_props = QDockWidget("Properties", self); self.dock_props.setWidget(self.props); self.dock_props.setMinimumWidth(240); self.addDockWidget(Qt.RightDockWidgetArea, self.dock_props)
         from .problems_panel import ProblemsPanel
-        self.dock_problems = QDockWidget("Problems (flooding / capacity)", self); self.dock_problems.setWidget(ProblemsPanel(self)); self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_problems); self.dock_problems.hide()
+        self.dock_problems = QDockWidget("Problems (flooding / capacity)", self); self.dock_problems.setWidget(ProblemsPanel(self)); self.net_view.row_clash_changed.connect(self.dock_problems.widget().set_clash); self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_problems); self.dock_problems.hide()
         self.resizeDocks([self.dock_props, self.dock_browser], [280, 160], Qt.Horizontal)
         self.menuBar().setVisible(False)   # tampilan Revit: tanpa menu klasik (bisa dinyalakan di View → Classic menus)
         self.anim_setup(); self._init_geometry(); self._ui_last = None; self.refresh_ui()

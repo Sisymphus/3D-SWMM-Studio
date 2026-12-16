@@ -5,7 +5,7 @@ import os, re, json, shutil
 
 METRICS = [  # (kunci, judul, lebih_kecil_lebih_baik)
     ("outfall_peak", "Outfall peak (m3/s)", None), ("outfall_vol", "Outfall volume (10^6 L)", None), ("flood_vol", "Flooding volume (10^6 L)", True),
-    ("nodes_flooded", "Flooded nodes", True), ("over", "Channels OVER (Q/Qf>=1)", True), ("near", "Channels NEAR (0.8-1)", None),
+    ("nodes_flooded", "Flooded nodes", True), ("over", "Channels OVER (Q/Qf>=1) or flooded", True), ("near", "Channels NEAR (0.8-1)", None),
     ("max_ratio", "Max Q/Qfull", None), ("channels", "Channels", None), ("length_m", "Total length (m)", None),
     ("concrete_m3", "Concrete (m3)", True), ("joints", "Joints", None), ("continuity", "Continuity error (%)", None)]
 
@@ -72,7 +72,7 @@ def metrics(inp, road, res, rpt_path: str) -> dict:
     rat = [res.max_flow(p) / res.link_fullflow[res.link_names.index(p)] for p in res.link_names if p not in virt and res.link_fullflow[res.link_names.index(p)] > 0]
     real = [c for n, c in cond.items() if n not in virt]
     tot = SC.totals(SC.table(inp, road))
-    m.update(nodes_flooded=len(npb), over=sum(1 for p in lpb if p.cls == 2), near=sum(1 for p in lpb if p.cls == 1), max_ratio=round(max(rat), 3) if rat else 0.0,
+    m.update(nodes_flooded=len(npb), over=sum(1 for p in lpb if p.cls >= 2), near=sum(1 for p in lpb if p.cls == 1), max_ratio=round(max(rat), 3) if rat else 0.0,
              channels=len(real), length_m=round(sum(c.length for c in real), 1), concrete_m3=round(tot["concrete_m3"], 1), joints=int(tot["joints"]), continuity=round(res.continuity[1], 3))
     for k, _, _ in METRICS: m.setdefault(k, 0.0)
     return m

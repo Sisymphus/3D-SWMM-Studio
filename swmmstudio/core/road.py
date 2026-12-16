@@ -24,6 +24,7 @@ class Road:
     outer_slope: float = 0.0                    # kemiringan tanah di luar bahu (0 = datar)
     curb_height: float = 0.0
     centerline: list = field(default_factory=list)   # geometri as jalan (x,y) dari CAD, untuk peta 2D
+    row_runs: list = field(default_factory=list)     # [[jarak_awal, jarak_akhir, "ROW 50"]] sepanjang as -> peta 2D digambar penuh sesuai skala (core.row_sections.TEMPLATES)
 
     def __post_init__(self):
         self.profile = sorted((float(s), float(z)) for s, z in self.profile)
@@ -83,6 +84,8 @@ class RoadProject:
     ground: dict = field(default_factory=dict)      # node -> elevasi tanah/jalan (m), dipakai utk top saluran & precast fit
     xs: dict = field(default_factory=dict)          # nama -> core.xs.XS sebagai dict: potongan melintang jalan (ROW) buatan sendiri / hasil impor
     sections: dict = field(default_factory=dict)    # link -> parameter profil (core.section.Section sebagai dict): tebal, tulangan, unit precast / cor konvensional
+    families: dict = field(default_factory=dict)    # kategori -> {nama type: parameter}: lihat core.families
+    fam_of: dict = field(default_factory=dict)      # link -> {"Channel": nama type, "Raise": nama type}
     dem: str = ""                                   # berkas DEM / terrain untuk tampilan 3D dan elevasi tanah node
     components: dict = field(default_factory=dict)  # id -> components.Component (bak, terjunan, tangga, gorong-gorong, inlet)
 
@@ -95,7 +98,7 @@ class RoadProject:
         p.ground = {k: float(v) for k, v in d.get("ground", {}).items()}
         p.sections = {k: dict(v) for k, v in d.get("sections", {}).items()}
         p.xs = {k: dict(v) for k, v in d.get("xs", {}).items()}
-        p.dem = d.get("dem", "")
+        p.dem = d.get("dem", ""); p.families = d.get("families", {}); p.fam_of = d.get("fam_of", {})
         from .components import from_json
         p.components = from_json(d.get("components"))
         for r in d.get("roads", []):
@@ -105,7 +108,7 @@ class RoadProject:
         return p
 
     def save(self, path: str):
-        d = {"min_cover": self.min_cover, "min_freeboard": self.min_freeboard, "top_rules": {k: list(v) for k, v in self.top_rules.items()}, "ground": self.ground, "sections": self.sections, "xs": self.xs, "dem": self.dem,
+        d = {"min_cover": self.min_cover, "min_freeboard": self.min_freeboard, "top_rules": {k: list(v) for k, v in self.top_rules.items()}, "families": self.families, "fam_of": self.fam_of, "ground": self.ground, "sections": self.sections, "xs": self.xs, "dem": self.dem,
              "components": __import__("swmmstudio.core.components", fromlist=["x"]).to_json(self.components),
              "roads": [asdict(r) for r in self.roads.values()],
              "placements": [asdict(x) for x in self.placements.values()]}

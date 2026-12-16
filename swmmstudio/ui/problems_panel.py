@@ -12,7 +12,8 @@ class ProblemsPanel(QWidget):
         self.lab = QLabel("Run a simulation to see flooded nodes and channels that cannot carry the discharge."); self.lab.setWordWrap(True); v.addWidget(self.lab)
         self.tabs = QTabWidget(); v.addWidget(self.tabs, 1)
         self.tn = self._tbl(["Node", "Type", "Peak flooding (m³/s)", "Max depth (m)", "Rim depth (m)"]); self.tl = self._tbl(["Channel", "Status", "Q max (m³/s)", "Q full (m³/s)", "Q/Qfull", "V max (m/s)", "B × H (m)", "Flooded end node"])
-        self.tabs.addTab(self.tn, "Flooded nodes"); self.tabs.addTab(self.tl, "Channels over / near capacity")
+        self.tc = self._tbl(["Channel", "Clashes with", "Overlap area (m²)"]); self.tc.cellDoubleClicked.connect(lambda r, c: self._go("link", self.tc.item(r, 0).text()))
+        self.tabs.addTab(self.tn, "Flooded nodes"); self.tabs.addTab(self.tl, "Channels over / near capacity"); self.tabs.addTab(self.tc, "ROW clashes")
         self.tn.cellDoubleClicked.connect(lambda r, c: self._go("node", self.tn.item(r, 0).text())); self.tl.cellDoubleClicked.connect(lambda r, c: self._go("link", self.tl.item(r, 0).text()))
         b = QHBoxLayout(); bt = QPushButton("Show on map"); bt.clicked.connect(lambda: win.problems_map()); b.addWidget(bt)
         bc = QPushButton("Save list (.csv)…"); bc.clicked.connect(self.save); b.addWidget(bc); b.addStretch(); v.addLayout(b)
@@ -36,6 +37,11 @@ class ProblemsPanel(QWidget):
             for j, val in enumerate((p.name, ["OK", "Near capacity", "OVER capacity", "FLOODING"][p.cls], f"{p.qmax:.3f}", f"{p.qfull:.3f}", f"{p.ratio:.2f}", f"{p.vmax:.2f}", f"{p.width:.2f} × {p.depth:.2f}", ", ".join(p.flood_nodes))):
                 it = QTableWidgetItem(val); it.setBackground(QBrush(col)); self.tl.setItem(i, j, it)
         self._bad = bad
+
+    def set_clash(self, rows):
+        self.tc.setRowCount(len(rows)); self.tabs.setTabText(2, f"ROW clashes [{len(rows)}]")
+        for i, (l, k, a) in enumerate(rows):
+            for j, v in enumerate((l, "Sidewalk" if k == "TROTOAR" else "Utility strip", f"{a:.2f}")): it = QTableWidgetItem(v); it.setBackground(QBrush(QColor(255, 220, 220))); self.tc.setItem(i, j, it)
 
     def _go(self, kind, name):
         w = self.win; nv = w.net_view

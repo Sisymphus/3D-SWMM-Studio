@@ -227,8 +227,35 @@ Precast dialog: *Max channel width* (e.g. 3 m), *Max channels per road* (2 = one
 
 
 ## Scenarios, calibration, DEM terrain, package, rain/flow animation
+![Scenario manager](docs/screenshot-scenarios.png)
+
 - **Analyze > Studies > Scenario manager**: save the current model as a named scenario, run all, compare outfall peak/volume, flooding, over/near-capacity channels, max Q/Qfull, length, concrete and joints side by side (deltas vs the first scenario, green = better). Restore a scenario or export the comparison to CSV. Stored in `<model>.scenarios/`.
+![Calibration](docs/screenshot-calibration.png)
+
 - **Analyze > Studies > Calibration**: load observed CSV (time as hours or date-time, value), pick a channel flow or node depth, scale subcatchment width / imperviousness / slope, Manning n, depression storage, infiltration, conduit n and rainfall with multipliers, Run, and read NSE, RMSE, PBIAS, R2, KGE, peak error and peak timing. "Apply to model" writes the multipliers (undoable). Rainfall is scaled through the TIMESERIES values (the gage SCF only corrects snow in SWMM). No automatic optimiser.
+![Ground from DEM](docs/screenshot-dem.png)
+
 - **Insert > Terrain > Ground from DEM**: GeoTIFF, ASCII grid, XYZ or DXF points; sets node ground elevations and feeds the 3D terrain (colour by elevation + hillshade). The DEM path is saved in the .road.json. Watershed delineation from a DEM is not included.
 - **Manage > Package project / Open package**: zip of model, road data, scenarios sidecars, backdrops (and optionally results).
+![3D view with terrain, rain and flow particles](docs/screenshot-3d-rain.png)
+
 - **3D view**: Terrain, Rain and Flow particles checkboxes; rain intensity follows the model rain series during the animation; beads move along channels with the simulated velocity and flow direction.
+
+
+![Road design](docs/screenshot-road.png)
+
+Screenshots use the bundled sample (`contoh_kawasan.inp`) with a made-up design storm and terrain.
+
+## Families (Road / Channel / Raise)
+
+**Insert → Family Manager.** A *type* is edited once and every instance follows (Revit style).
+- **Road**: ROW cross-section (median, asphalt, kerb, paving, garden, channel strip, utility slope), left and right can differ, width 0 = strip absent. Drawn to scale in the 2D view; channels that clash with the sidewalk or the utility strip are painted red.
+- **Channel**: section parameters (wall, base, rebar, joint, precast or cast-in-place).
+- **Raise**: wall-top rule (road / ground / absolute + extra height).
+
+## Revit-style views (Manage tab)
+- **Family schedule**: all channels with family types, phase, size, ROW class and clashes; sort, filter, save CSV.
+- **Color by parameter**: color channels by type, phase, size, ROW class or clash; tick values to filter; set Phase (New / Existing / Demolished).
+- **Section callout**: true-scale ROW cross-section with the channels cut at a road station.
+- **Type Selector**: Properties panel, "Family types" group.
+- **Warning list**: ROW clashes tab in the Problems panel. Design options = Scenario manager.
