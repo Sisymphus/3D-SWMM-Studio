@@ -155,6 +155,9 @@ def _iter_entities(entities, roles, depth=0):
 
 def scan_layers(path: str) -> dict:
     """layer -> Counter(jenis entitas) di model space (blok dihitung sebagai INSERT)."""
+    from . import fastdxf
+    fast = fastdxf.scan_layers(path)
+    if fast is not None: return fast
     doc = open_cad(path)
     out: dict = defaultdict(Counter)
     for e in doc.modelspace():
@@ -266,7 +269,8 @@ _NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 def read_cad(path: str, roles: dict, opts: CadOptions | None = None) -> CadResult:
     opts = opts or CadOptions()
     res = CadResult(opts=opts)
-    doc = open_cad(path)
+    from . import fastdxf
+    doc = fastdxf.open_slim(path, [l for l, r in roles.items() if r != "ignore"]) or open_cad(path)
     msp = doc.modelspace()
 
     # --- ekstrak mentah (satuan gambar)

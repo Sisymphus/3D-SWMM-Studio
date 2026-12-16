@@ -4,6 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QApplication
 from ..core import bim_ifc, edit
+from ..core.solids import SolidError
 from .plots import make_text
 
 
@@ -16,7 +17,7 @@ class BimActions:
     def _bim_call(self, fn, *a, **k):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try: return fn(*a, **k)
-        except bim_ifc.BimError as e: QMessageBox.warning(self, "BIM", str(e))
+        except (bim_ifc.BimError, SolidError) as e: QMessageBox.warning(self, "BIM", str(e))
         except Exception as e: QMessageBox.critical(self, "BIM error", f"{type(e).__name__}: {e}")
         finally: QApplication.restoreOverrideCursor()
         return None
@@ -28,7 +29,7 @@ class BimActions:
         if not self._bim_ok(): return
         p = QFileDialog.getSaveFileName(self, "Export IFC4", self._bim_default(".ifc"), "IFC (*.ifc)")[0]
         if not p: return
-        r = self._bim_call(bim_ifc.export_ifc, self.inp, p, self.site, self.result, os.path.splitext(os.path.basename(p))[0])
+        r = self._bim_call(bim_ifc.export_ifc, self.inp, p, self.site, self.result, os.path.splitext(os.path.basename(p))[0], road=self.road)
         if r:
             ox, oy = r["origin_shift"]
             QMessageBox.information(self, "IFC exported", f"{r['nodes']} nodes, {r['channels']} channels, {r['catchments']} catchments → {os.path.basename(p)}\n\n"
@@ -36,6 +37,43 @@ class BimActions:
                 "In Revit: Insert → Link IFC (or File → Open → IFC). Each element carries a 'SWMMStudio_*' property set (elevations, sizes, results).\n"
                 "Edit those values in the BIM tool, export IFC again, then use BIM → Read IFC parameters here.")
             self.statusBar().showMessage(f"IFC exported: {p}")
+
+    def bim_export_step(self):
+        """STEP berwarna (OpenCASCADE): solid precast U80-U300 (unit paralel, tinggi dinding sampai top), bak, outfall, reservoir. Warna = hasil run terakhir."""
+        if not self._bim_ok(): return
+        from ..core import solids
+        p = QFileDialog.getSaveFileName(self, "Export STEP solids", self._bim_default(".step"), "STEP (*.step *.stp)")[0]
+        if not p: return
+        r = self._bim_call(solids.export_step, self.inp, p, self.road, self.result)
+        if r:
+            k = r["by_kind"]; QMessageBox.information(self, "STEP exported", f"{r['solids']} solids ({k.get('channel', 0)} channel segments, {k.get('chamber', 0)} chambers, {k.get('outfall', 0)} outfalls, {k.get('reservoir', 0)} reservoirs) -> {os.path.basename(p)}\n\n"
+                f"Coordinates shifted by {r['origin_shift']} m. Colours: grey = no run yet; after a run green < 0.8, orange 0.8-1.0 (near capacity), red = over capacity / flooded. Opens in FreeCAD, Fusion, SolidWorks, Rhino.")
+            self.statusBar().showMessage(f"STEP exported: {p}")
+
+    def takeoff_csv(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from PySide6.QtWidgets import QFileDialog
+        from ..core import section as SC
+        p, _ = QFileDialog.getSaveFileName(self, "Concrete take-off", "takeoff_channels.csv", "CSV (*.csv)")
+        if not p: return
+        rows = SC.table(self.inp, self.road); SC.to_csv(rows, p, SC.chamber_quantities(self.inp, self.road)); T = SC.totals(rows)
+        self.statusBar().showMessage(f"Take-off saved: concrete {T['concrete_m3']:.0f} m³ (cast in place {T['concrete_cast_m3']:.0f}), {T['joints']:.0f} joints, rebar {(T['rebar_precast_kg'] + T['rebar_site_kg']) / 1000:.0f} t - {p}")
+
+    def profile_sheet(self):
+        """Profil memanjang dari satu node ke hilir sampai outfall: PDF + DXF + CSV."""
+        if not self._bim_ok(): return
+        from PySide6.QtWidgets import QInputDialog
+        from ..core import profile_sheet as PS
+        k, sel = self._selected()
+        names = sorted(n for n, v in self.nodes.items() if v.kind == "JUNCTION")
+        start, ok = QInputDialog.getItem(self, "Profile sheet", "Start node (the profile runs downstream to the outfall):", names, names.index(sel) if k == "node" and sel in names else 0, True)
+        if not ok or start not in self.nodes: return
+        p = QFileDialog.getSaveFileName(self, "Save profile (PDF; DXF and CSV are written next to it)", self._bim_default(f"_profile_{start}.pdf"), "PDF (*.pdf)")[0]
+        if not p: return
+        r = self._bim_call(PS.export, self.inp, self.road, start, p, self.result)
+        if r:
+            QMessageBox.information(self, "Profile sheet", f"{r['links']} channels, {r['length']} m, ends at {r['end']}.\nFiles: " + ", ".join(os.path.basename(f) for f in r["files"]))
+            self.statusBar().showMessage("Profile sheet saved: " + p)
 
     def bim_export_json(self):
         if not self._bim_ok(): return

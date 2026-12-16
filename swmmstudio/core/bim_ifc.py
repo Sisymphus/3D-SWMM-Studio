@@ -77,7 +77,7 @@ def hull(pts):
 
 
 # ------------------------------------------------------------------ EXPORT IFC
-def export_ifc(inp, path, site=None, res=None, project="Drainage network", shift=True, wall=WALL, chamber_min=1.0) -> dict:
+def export_ifc(inp, path, site=None, res=None, project="Drainage network", shift=True, wall=WALL, chamber_min=1.0, road=None) -> dict:
     ifc = _ifc(); api = _Api()
     nodes, cond = inp.nodes(), inp.conduits()
     if not nodes: raise BimError("The model has no nodes to export.")
@@ -161,35 +161,52 @@ def export_ifc(inp, path, site=None, res=None, project="Drainage network", shift
             place(el, _mat(np.eye(3), P + [0, 0, -wall]), solid(poly_profile([(-w / 2, -w / 2), (w / 2, -w / 2), (w / 2, w / 2), (-w / 2, w / 2)]), max(n.max_depth, 0.3) + wall))
             props(el, "SWMMStudio_Node", {"Kind": "JUNCTION", "InvertElevation_m": n.invert, "MaxDepth_m": n.max_depth, "RimElevation_m": n.invert + n.max_depth, **nres(name)})
         mat(el); elem[name] = el
-    # ---- saluran
+    # ---- saluran (unit precast paralel + tinggi dinding sampai top; link port reservoir tidak diekspor)
+    from .reservoir import virtual_links
+    from . import precast as PC
+    virt = virtual_links(inp); spec = {}
+    try:
+        from .solids import channel_specs
+        spec = {sp["name"]: sp for sp in channel_specs(inp, road)}
+    except Exception:
+        pass
     for name, c in cond.items():
+        if name in virt: continue
         a, b = nodes.get(c.from_node), nodes.get(c.to_node)
         if not a or not b: continue
         za, zb = _bed(inp, c, nodes, "up"), _bed(inp, c, nodes, "dn")
-        pa = np.array([a.x - ox, a.y - oy, za]); pb = np.array([b.x - ox, b.y - oy, zb]); d = pb - pa; L = float(np.linalg.norm(d))
+        pa0 = np.array([a.x - ox, a.y - oy, za]); pb0 = np.array([b.x - ox, b.y - oy, zb]); d = pb0 - pa0; L = float(np.linalg.norm(d))
         if L < 1e-6: continue
-        H, W = c.depth, c.width; t = wall; opened = c.shape in ("RECT_OPEN", "TRAPEZOIDAL")
-        if c.shape == "CIRCULAR":
-            prof = f.createIfcCircleHollowProfileDef("AREA", None, f.createIfcAxis2Placement2D(f.createIfcCartesianPoint((0.0, H / 2))), float(H / 2 + t), float(t)); ifc_t = "CULVERT"
-        elif c.shape == "RECT_CLOSED":
-            prof = f.createIfcRectangleHollowProfileDef("AREA", None, f.createIfcAxis2Placement2D(f.createIfcCartesianPoint((0.0, (H - t) / 2 + t / 2 * 0))),
-                                                        float(W + 2 * t), float(H + 2 * t), float(t)); ifc_t = "CULVERT"
-            prof = f.createIfcRectangleHollowProfileDef("AREA", None, f.createIfcAxis2Placement2D(f.createIfcCartesianPoint((0.0, H / 2))), float(W + 2 * t), float(H + 2 * t), float(t))
-        else:
-            z = (c.side_slopes[0] if c.shape == "TRAPEZOIDAL" else 0.0); B = W; T = B / 2 + z * H
-            prof = poly_profile([(-(B / 2 + t), -t), (B / 2 + t, -t), (T + t, H), (T, H), (B / 2, 0), (-B / 2, 0), (-T, H), (-(T + t), H)]); ifc_t = "GUTTER"
-        el = api.root.create_entity(f, ifc_class="IfcPipeSegment", name=name, predefined_type=ifc_t)
-        place(el, _mat(_frame(d), pa), solid(prof, L))
-        props(el, "SWMMStudio_Link", {"From": c.from_node, "To": c.to_node, "Shape": c.shape, "Height_m": H, "Width_m": W, "SideSlope_HV": (c.side_slopes[0] if c.shape == "TRAPEZOIDAL" else None),
-                                       "Length_m": c.length, "Manning_n": c.roughness, "InvertUp_m": za, "InvertDown_m": zb, "Slope_pct": (za - zb) / max(c.length, 1e-6) * 100,
-                                       "OffsetUp_m": c.in_offset, "OffsetDown_m": c.out_offset, **lres(name)})
-        mat(el); elem[name] = el
-        try:    # konektivitas: port di tiap ujung ke elemen node
-            for e_end, node_name in ((pa, c.from_node), (pb, c.to_node)):
-                p1 = api.system.add_port(f, element=el); p2 = api.system.add_port(f, element=elem[node_name])
-                api.system.connect_port(f, port1=p1, port2=p2, direction="SOURCE" if node_name == c.from_node else "SINK")
-        except Exception:
-            pass
+        sp = spec.get(name, {}); nb = int(sp.get("nb", 1)); H = max(float(sp.get("H_wall", c.depth)), c.depth); W = c.width; m = PC.match(W)
+        if road is not None and name in getattr(road, 'sections', {}):
+            from . import section as SC; _x = SC.get(road, name, W); t = (_x.t_wall + (_x.t_top or _x.t_wall)) / 2
+        else: t = wall
+        hor = np.array([-(pb0[1] - pa0[1]), pb0[0] - pa0[0], 0.0]); hor = hor / (np.linalg.norm(hor) or 1.0)
+        for k in range(nb):
+            off = (k - (nb - 1) / 2) * (W + 2 * t); pa = pa0 + hor * off; pb = pb0 + hor * off
+            if c.shape == "CIRCULAR":
+                prof = f.createIfcCircleHollowProfileDef("AREA", None, f.createIfcAxis2Placement2D(f.createIfcCartesianPoint((0.0, H / 2))), float(H / 2 + t), float(t)); ifc_t = "CULVERT"
+            elif c.shape == "RECT_CLOSED":
+                prof = f.createIfcRectangleHollowProfileDef("AREA", None, f.createIfcAxis2Placement2D(f.createIfcCartesianPoint((0.0, H / 2))), float(W + 2 * t), float(H + 2 * t), float(t)); ifc_t = "CULVERT"
+            else:
+                z = (c.side_slopes[0] if c.shape == "TRAPEZOIDAL" else 0.0); B = W; T = B / 2 + z * H
+                prof = poly_profile([(-(B / 2 + t), -t), (B / 2 + t, -t), (T + t, H), (T, H), (B / 2, 0), (-B / 2, 0), (-T, H), (-(T + t), H)]); ifc_t = "GUTTER"
+            nm_ = name if nb == 1 else f"{name}-{k + 1}"
+            el = api.root.create_entity(f, ifc_class="IfcPipeSegment", name=nm_, predefined_type=ifc_t)
+            place(el, _mat(_frame(d), pa), solid(prof, L))
+            props(el, "SWMMStudio_Link", {"Channel": name, "From": c.from_node, "To": c.to_node, "Shape": c.shape, "Height_m": c.depth, "Width_m": W, "SideSlope_HV": (c.side_slopes[0] if c.shape == "TRAPEZOIDAL" else None),
+                                           "Length_m": c.length, "Manning_n": c.roughness, "InvertUp_m": za, "InvertDown_m": zb, "Slope_pct": (za - zb) / max(c.length, 1e-6) * 100,
+                                           "OffsetUp_m": c.in_offset, "OffsetDown_m": c.out_offset, **lres(name)})
+            if c.shape == "RECT_OPEN":
+                props(el, "SWMMStudio_Precast", {"Type": m[0] if m else "custom", "ParallelUnits": nb, "UnitIndex": k + 1, "UnitWidth_m": W, "ModelHeight_m": c.depth, "WallHeight_m": H,
+                                                 "AddedHeight_m": max(0.0, H - (m[2] if m else c.depth)), "CutHeight_m": max(0.0, (m[2] - c.depth) if m else 0.0)})
+            mat(el); elem.setdefault(name, el)
+            try:    # konektivitas: port di tiap ujung ke elemen node
+                for node_name in (c.from_node, c.to_node):
+                    p1 = api.system.add_port(f, element=el); p2 = api.system.add_port(f, element=elem[node_name])
+                    api.system.connect_port(f, port1=p1, port2=p2, direction="SOURCE" if node_name == c.from_node else "SINK")
+            except Exception:
+                pass
     # ---- catchment
     ncatch = 0
     pl = {}

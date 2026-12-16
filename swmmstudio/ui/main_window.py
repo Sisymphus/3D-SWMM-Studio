@@ -309,12 +309,12 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from ..core import components as CP
         import copy
         r = self.road
-        return (edit.snapshot(self.inp), CP.snapshot(r.components), copy.deepcopy((r.roads, r.placements, r.top_rules, r.ground)))
+        return (edit.snapshot(self.inp), CP.snapshot(r.components), copy.deepcopy((r.roads, r.placements, r.top_rules, r.ground, r.sections)))
 
     def _unsnap(self, s):
         import copy
         edit.restore(self.inp, s[0]); self.road.components = s[1]
-        if len(s) > 2: self.road.roads, self.road.placements, self.road.top_rules, *_g = copy.deepcopy(s[2]); self.road.ground = _g[0] if _g else self.road.ground
+        if len(s) > 2: self.road.roads, self.road.placements, self.road.top_rules, *_g = copy.deepcopy(s[2]); self.road.ground = _g[0] if _g else self.road.ground; self.road.sections = _g[1] if len(_g) > 1 else self.road.sections
 
     def _after_edit(self):
         from ..core import components as _CP
@@ -593,6 +593,11 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         from .top_table_dialog import TopTableDialog
         TopTableDialog(self).exec()
 
+    def road_designer(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .road_dialog import RoadDialog
+        RoadDialog(self).exec()
+
     def precast_dialog(self):
         if self.inp is None: self.statusBar().showMessage("No model open"); return
         from .precast_dialog import PrecastDialog
@@ -792,6 +797,23 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
                 h, tu, td = res["r"]; self.statusBar().showMessage(f"{name}: height {h:.3f} m  →  top {tu:.3f} (up) / {td:.3f} (down). Bed stays at the junction inverts (Ctrl+Z to undo).")
         except Exception as e:
             self.statusBar().showMessage(f"Cannot set top: {e}")
+
+    def node_set_top(self, node, link, z):
+        self._edit(lambda: edit.set_top_at_node(self.inp, node, link, z), f"{link}: top at {node} = {z:.3f}")
+
+    def node_match_tops(self, node, mode):
+        self._edit(lambda: edit.match_tops(self.inp, node, mode), f"{node}: channel tops matched ({mode})")
+
+    def node_match_bed(self, src, dst):
+        if src and src != dst: self._edit(lambda: edit.match_bed(self.inp, src, dst), f"{dst}: bed matched to {src}")
+
+    def node_slope_to(self, node, other, pct):
+        if other and other != node: self._edit(lambda: edit.set_slope_to(self.inp, node, other, pct / 100.0), f"{other}: bed set for {pct:g}% from {node}")
+
+    def section_editor(self, link):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .section_dialog import SectionDialog
+        SectionDialog(self, link).exec()
 
     def orient_downhill(self):
         self._ensure_model()

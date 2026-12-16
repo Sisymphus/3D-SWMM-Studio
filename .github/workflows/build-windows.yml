@@ -24,15 +24,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Build Rust extension (fast DXF reader, optional)
+        continue-on-error: true
+        run: |
+          pip install maturin
+          maturin build --release --manifest-path rust\Cargo.toml --out wheels
+          pip install --no-index --find-links wheels swmm_rs
+
       - name: Check solver DLL (official EPA SWMM 5.2.4 swmm5.dll is in lib/)
         run: python -c "from swmmstudio.core.runner import find_lib; import ctypes; p=find_lib(); ctypes.CDLL(p); print('OK', p)"
 
       - name: Build exe
         run: |
-          pyinstaller --noconfirm --windowed --name SWMMStudio `
+          pyinstaller --noconfirm --windowed --name SWMMStudio --icon assets\swmmstudio.ico `
             --add-binary "lib\swmm5.dll;lib" --add-binary "lib\vcomp140.dll;lib" `
-            --add-data "help;help" `
-            --collect-submodules swmmstudio --collect-data ezdxf --collect-all ifcopenshell --collect-all pypdfium2 `
+            --add-data "help;help" --add-data "assets\swmmstudio.png;assets" `
+            --collect-submodules swmmstudio --collect-data ezdxf --collect-all ifcopenshell --collect-all pypdfium2 --collect-all OCP --collect-all swmm_rs --collect-data matplotlib `
             run_swmmstudio.py
 
       - name: Zip

@@ -188,3 +188,19 @@ Dialog Precast: *Max channel width* (mis. 3 m), *Max channels per road* (2 = kir
 - **F11** = mode fokus (panel samping, ribbon, dan toolbar disembunyikan; tekan lagi untuk kembali). Tab View: *Focus canvas*, *Collapse ribbon*, *Edit toolbar*.
 - Klik 2x tab ribbon untuk melipat / mengunci ribbon. Di layar yang tingginya < 900 px ribbon mulai dalam mode auto-hide: klik tab untuk membuka, menutup sendiri saat mouse keluar.
 - Di layar laptop (< 1700 px) Project Browser dan Properties digabung jadi tab dalam satu kolom.
+
+## Elevasi node, editor profil, dan take-off volume
+
+- **Pilih node**: grup *Channels at this node* menampilkan elevasi dasar dan top tiap saluran yang menempel. Ketik top langsung, atau pakai *Match tops* (tertinggi / terendah / sama dengan saluran tertentu), *Match bed to the node above*, dan *Set that node's bed by slope*.
+- **Pilih saluran > Properties > Edit profile**: tarik titik kuning di gambar potongan untuk lebar dan tinggi, atau isi panjang, tebal dinding (tirus atas-dasar), pelat dasar, haunch, dinding peninggian cor, pasir urug, tulangan, panjang unit dan jenis sambungan. Pilih **Precast** atau **Cor konvensional**. Tinggi tambahan (ADD) di atas unit precast dihitung sebagai cor di tempat.
+- **BIM > Concrete take-off**: CSV beton (precast / cor di tempat), sambungan (jumlah, panjang sealant, grout), bekisting, tulangan, pasir urug, dan bak kontrol.
+- Tebal, tulangan, panjang unit dan celah sambungan adalah asumsi awal untuk takeoff, bukan desain struktur. Ganti dengan data pabrikan precast atau hitungan struktur.
+- Export STEP / IFC memakai tebal dinding dari profil ini.
+
+## Desain jalan, impor PDF / CAD, dan DXF cepat (Rust)
+
+- **Insert > Road design**: edit potongan melintang jalan (ROW) per strip (median, aspal, kanstin, paving, taman, strip saluran, dst). Saluran digambar di strip-nya; merah berarti tidak muat. *Apply to road* mengisi lebar aspal, kemiringan melintang, bahu, dan jarak saluran dari as jalan.
+- **Bangun sendiri**: edit tabel, atau *New road...* dari daftar titik XY atau dari layer as jalan di DXF.
+- **From CAD (DXF) / From PDF**: membaca baris angka dimensi horizontal di gambar potongan. Teks PDF harus teks asli (bukan hasil plot yang diubah jadi garis). Jenis strip hanya tebakan dari template, cek lagi.
+- **Editor profil saluran > Read dimensions from PDF / DXF**: menebak lebar, tinggi, tebal dinding (atas dan dasar), pelat dasar, dan pasir urug dari angka dimensi gambar detail precast. Hasilnya tebakan, cocokkan dengan gambar.
+- **Ekstensi Rust (opsional)** di folder `rust/`: untuk DXF raksasa. Masterplan 134 MB: scan layer 0,2 detik (sebelumnya ±18 detik), impor CAD 11 detik (sebelumnya 85 detik), hasil sama persis. Tanpa ekstensi, aplikasi memakai ezdxf seperti biasa.

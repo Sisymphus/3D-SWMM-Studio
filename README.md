@@ -203,3 +203,24 @@ Precast dialog: *Max channel width* (e.g. 3 m), *Max channels per road* (2 = one
 - **F11** = focus mode (hides side panels, ribbon and toolbars; press again to restore). View tab: *Focus canvas*, *Collapse ribbon*, *Edit toolbar*.
 - Double-click a ribbon tab to collapse/pin the ribbon. On screens shorter than 900 px it starts auto-hidden: click a tab to open it, it closes again when the mouse leaves.
 - On laptop screens (< 1700 px wide) Project Browser and Properties share one column as tabs.
+
+## App icon
+`assets/swmmstudio.ico` (exe icon) and `assets/swmmstudio.png` (window icon) are drawn by `assets/make_icon.py` (original design: water drop, open channel, node line). The Windows workflow passes the .ico to PyInstaller with `--icon`.
+
+## 3D solids, IFC, profile sheet, take-off
+
+- **STEP solids** (BIM tab): colored OpenCASCADE solids per channel segment, chamber, outfall and reservoir (`cadquery-ocp`, optional).
+- **IFC4**: one IfcPipeSegment per parallel unit, with Pset `SWMMStudio_Precast` (type, units, wall height, ADD / CUT).
+- **Profile sheet**: longitudinal profile PDF + DXF + CSV from a chosen node downstream (ground, top, invert, max HGL).
+- **3D view**: "Capacity colors" shows channels by Q/Qfull (green / orange / red).
+- **Channel profile editor** (select a channel > Properties > *Edit profile*): drag the handles for width and height, edit length, wall thickness (tapered), base, haunch, cast extension, sand bedding, rebar, unit length and joint. Choose **precast** or **conventional cast-in-place**.
+- **Node elevations**: select a node to edit the bed and top EL of every connected channel, match tops (highest / lowest / same as a channel), match bed to another node, or set the bed by slope.
+- **Concrete take-off** (BIM tab): concrete (precast / cast in place), joints (count, sealant, grout), formwork, rebar, sand bedding, chambers. Thickness, rebar and joint defaults are assumptions; replace them with manufacturer or structural design data.
+
+## Road design, PDF / CAD import, fast DXF
+
+- **Insert > Road design**: edit the road cross-section (ROW) strip by strip (median, asphalt, kerb, paving, garden, channel strip, ...), see the channel drawn in its strip (red = it does not fit), and apply to a road: pavement width, cross slope, shoulder and the channel offset from the centreline.
+- Build your own: edit the table, or **New road...** from typed XY points or from a centreline layer in a DXF.
+- **From CAD (DXF) / From PDF**: reads the row of horizontal dimension numbers of a cross-section drawing (PDF text must be real text, not outlines). Strip kinds are only a guess from the current template; check them.
+- **Channel profile editor > Read dimensions from PDF / DXF**: guesses width, height, wall (top and base), slab and bedding from the dimension numbers of a precast detail. It is a guess to check against the drawing.
+- **Rust extension (optional)** in `rust/`: streams huge DXF files and drops the blocks / objects the importer never reads. On a 134 MB masterplan: layer scan 0.2 s (was ~18 s) and CAD import 11 s (was 85 s), with identical results. Without it the app uses ezdxf as before.

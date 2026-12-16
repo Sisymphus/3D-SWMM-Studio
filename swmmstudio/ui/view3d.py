@@ -227,6 +227,7 @@ class View3D(QWidget):
     def __init__(self, win):
         super().__init__(); self.win = win; self.scene = None; self.dirty = True; self.has_frame = False
         self.vexag, self.ortho, self.wire, self.labels, self.show_water, self.show_catch, self.show_backdrop, self.show_time = 5.0, False, False, True, True, True, True, True
+        self.color_cap = True
         self.bg = QColor(244, 246, 249); self.c0 = (0.0, 0.0, 0.0); self.extent = (0, 0, 100, 100); self.grid_step = 10.0; self.ground_z = 0.0; self.ground_auto = True
         self._frame = None; self._water = (None, []); self._water_dirty = True
         self.chks = {}
@@ -238,7 +239,7 @@ class View3D(QWidget):
         btn("Side", "Looking west", lambda: self.view("side")); btn("Fit", "Zoom to extents", self.fit)
         def chk(text, attr, tip=""):
             c = QCheckBox(text); c.setChecked(getattr(self, attr)); c.setToolTip(tip); c.toggled.connect(lambda on, a=attr: self._set(a, on)); self.chks[attr] = c; h.addWidget(c); return c
-        chk("Ortho", "ortho"); chk("Water", "show_water"); chk("Labels", "labels"); chk("Catchments", "show_catch"); chk("Backdrop", "show_backdrop"); chk("Wireframe", "wire")
+        chk("Ortho", "ortho"); chk("Water", "show_water"); chk("Labels", "labels"); chk("Catchments", "show_catch"); chk("Backdrop", "show_backdrop"); chk("Wireframe", "wire"); chk("Capacity colors", "color_cap", "After a run: green < 0.8, orange 0.8-1.0 (near capacity), red >= 1.0 or flooding (Q/Qfull of the whole channel, all parallel units)")
         h.addWidget(QLabel("Vertical ×")); self.sp = QDoubleSpinBox(); self.sp.setRange(1, 100); self.sp.setValue(self.vexag); self.sp.setSingleStep(1); self.sp.setToolTip("Vertical exaggeration — elevations are small compared to plan dimensions")
         self.sp.valueChanged.connect(lambda x: self._set("vexag", x)); h.addWidget(self.sp)
         h.addWidget(QLabel("Ground z")); self.gz = QDoubleSpinBox(); self.gz.setRange(-1e4, 1e5); self.gz.setDecimals(2); self.gz.setToolTip("Elevation of the ground plane / backdrop (auto = highest rim)")
@@ -349,6 +350,13 @@ class View3D(QWidget):
         offs_elev = str(inp.option("LINK_OFFSETS", "DEPTH")).upper() == "ELEVATION"
         CONC = (176, 180, 186, 255); CONC_IN = (150, 156, 164, 255); TOP = (205, 208, 212, 255); CH = (190, 195, 200, 140)
         detail = 8 if len(conds) > 400 else 16
+        cap_cls, flooded = {}, set()
+        if self.color_cap and w.result is not None:       # warna menurut hasil run: Q/Qfull (OK / near / over / banjir)
+            try:
+                from ..core import problems as PR
+                npb, lpb = PR.analyze(inp, w.result, nodes, conds); flooded = {p.name for p in npb}; cap_cls = {p.name: p.cls for p in lpb}
+            except Exception as ex: print("capacity colors skipped:", ex)
+        CAP = {0: ((95, 170, 105, 255), (70, 140, 82, 255)), 1: ((240, 170, 50, 255), (205, 135, 30, 255)), 2: ((215, 60, 55, 255), (180, 40, 40, 255)), 3: ((215, 60, 55, 255), (180, 40, 40, 255))}
         for name, c in conds.items():
             up, dn = nodes.get(c.from_node), nodes.get(c.to_node)
             if up is None or dn is None: continue
@@ -364,7 +372,8 @@ class View3D(QWidget):
                 if dl < 1e-9: continue
                 lat = np.array([-d[1] / dl, d[0] / dl, 0.0]); up_v = np.array([0, 0, 1.0])
                 ring = lambda R, e, A=a, B=b: (A + R[e][0] * lat + R[e][1] * up_v, B + R[e][0] * lat + R[e][1] * up_v)
-                for R, col in ((inner, CONC_IN), (outer, CONC)):
+                CC = CAP.get(cap_cls.get(name), None)
+                for R, col in ((inner, CC[1] if CC else CONC_IN), (outer, CC[0] if CC else CONC)):
                     ne = len(R) if closed else len(R) - 1
                     for e in range(ne):
                         e2 = (e + 1) % len(R); a0, b0 = ring(R, e); a1, b1 = ring(R, e2)
@@ -386,7 +395,7 @@ class View3D(QWidget):
                 corners = [(x - hw, y - hw), (x + hw, y - hw), (x + hw, y + hw), (x - hw, y + hw)]
                 for i in range(4):
                     (xa, ya), (xb, yb) = corners[i], corners[(i + 1) % 4]; q = _quad((xa, ya, z - 0.15), (xb, yb, z - 0.15), (xb, yb, ztop), (xa, ya, ztop))
-                    sc.add(q, _shade(q, (165, 170, 178, 255), 120), name)
+                    sc.add(q, _shade(q, (225, 60, 55, 255) if name in flooded else (165, 170, 178, 255), 120), name)
                 sc.lines.append((np.array([[*cn, ztop] for cn in corners + [corners[0]]]), (70, 75, 85, 255), 1.4))
                 sc.nodes_w.append(dict(name=name, kind="J", x=x, y=y, z=z, hw=hw, ztop=ztop))
                 if self.labels_for(len(nodes)): sc.labels.append((np.array([x, y, ztop + 0.3]), name))

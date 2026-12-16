@@ -8,3 +8,7 @@ ifcopenshell>=0.8
 Pillow>=10.0
 pypdfium2>=4.30
 # optional: MP4 export without a system ffmpeg (bundles ffmpeg, GPL):  imageio-ffmpeg
+cadquery-ocp>=7.7        # OpenCASCADE kernel: STEP solids export (optional; the app runs without it)
+matplotlib>=3.7          # profile sheet PDF/PNG
+pdfplumber>=0.10        # read dimensions from PDF drawings (channel profile, road cross-section)
+# optional: Rust extension for huge DXF files, build with:  pip install maturin && maturin build --release -m rust/Cargo.toml && pip install target/wheels/swmm_rs*.whl

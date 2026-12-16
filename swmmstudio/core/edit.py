@@ -485,3 +485,46 @@ def _n_links(inp, name) -> int:
     n = sum(1 for c in inp.conduits().values() if name in (c.from_node, c.to_node))
     for sec in ("ORIFICES", "WEIRS", "PUMPS", "OUTLETS"): n += sum(1 for r in inp.rows(sec) if name in r[1:3])
     return n
+
+
+# ---------- elevasi di node (ala Revit "match") ----------
+def node_channels(inp, node):
+    """[(link, 'up'|'dn', bed, top)] untuk tiap saluran yang menempel di node: 'up' = ujung hulu saluran ada di node ini."""
+    out = []
+    for n, c in inp.conduits().items():
+        if node not in (c.from_node, c.to_node): continue
+        bu, bd, tu, td = link_tops(inp, n)
+        out.append((n, "up", bu, tu) if c.from_node == node else (n, "dn", bd, td))
+    return out
+
+
+def set_top_at_node(inp, node, link, z):
+    """Elevasi top saluran `link` di ujung node = z. Dasar tetap di invert node."""
+    c = inp.conduits().get(link)
+    if c is None or node not in (c.from_node, c.to_node): raise EditError(f"{link} is not connected to {node}")
+    return set_link_top(inp, link, top_up=z if c.from_node == node else None, top_dn=z if c.to_node == node else None)
+
+
+def match_tops(inp, node, mode="max") -> float:
+    """Samakan top semua saluran di node: mode 'max' | 'min' | nama saluran acuan."""
+    ch = node_channels(inp, node)
+    if len(ch) < 2: raise EditError("need at least two channels at the node")
+    tops = {n: t for n, _, _, t in ch}
+    z = max(tops.values()) if mode == "max" else min(tops.values()) if mode == "min" else tops.get(mode)
+    if z is None: raise EditError(f"{mode} is not connected to {node}")
+    for n, _, _, _ in ch: set_top_at_node(inp, node, n, z)
+    return z
+
+
+def match_bed(inp, src, dst) -> float:
+    """Dasar di node dst = dasar (invert) node src. Seluruh saluran di dst ikut karena dasar = invert node."""
+    nodes = inp.nodes()
+    if src not in nodes or dst not in nodes: raise EditError("node not found")
+    z = nodes[src].invert; set_node(inp, dst, invert=z); connect_beds(inp); return z
+
+
+def set_slope_to(inp, node, other, slope) -> float:
+    """Dasar di `other` = dasar di `node` - slope x panjang saluran yang menghubungkan keduanya (slope m/m, + = turun menuju other)."""
+    ls = [c for c in inp.conduits().values() if {c.from_node, c.to_node} == {node, other}]
+    if not ls: raise EditError(f"no channel between {node} and {other}")
+    z = inp.nodes()[node].invert - slope * ls[0].length; set_node(inp, other, invert=z); connect_beds(inp); return z

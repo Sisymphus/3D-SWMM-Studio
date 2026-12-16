@@ -252,6 +252,7 @@ class PropertiesPalette(QWidget):
             gz = w.road.ground.get(n.name, n.invert + n.max_depth); f["ground"] = self._sp(gz, -1e5, 1e5, 3, 0.1)
             bg = QPushButton("Set ground elevation"); bg.clicked.connect(lambda: w.set_node_ground(n.name, f["ground"].value()))
             self._group("Ground (top reference)", [("Ground / road EL (m)", f["ground"]), ("", bg), ("", self._ro("Used for the channel top and precast ADD / CUT"))])
+            self._node_channels_group(n.name)
             f["x"], f["y"] = self._sp(n.x, dec=3, step=1), self._sp(n.y, dec=3, step=1); self._group("Location", [("X (m)", f["x"]), ("Y (m)", f["y"])])
             if r is not None and n.name in r.node_names:
                 i = r.node_names.index(n.name); self._group("Results", [("Max depth (m)", self._ro(f"{r.node_depth_max[i]:.3f}")), ("Max HGL (m)", self._ro(f"{r.node_head_max[i]:.3f}")), ("Max overflow", self._ro(f"{r.node_overflow_max[i]:.4f}"))])
@@ -318,6 +319,23 @@ class PropertiesPalette(QWidget):
         b3 = QPushButton("Split polygon (cut line)"); b3.clicked.connect(lambda: w._tool("catchsplit"))
         self._group("Edit", [("", b1), ("", b2), ("", b3)])
 
+    def _node_channels_group(self, node):
+        """Revit-style: bed + top EL tiap saluran di node ini; edit top langsung, match elevasi."""
+        w = self.win; ch = edit.node_channels(w.inp, node)
+        if not ch: return
+        rows = []
+        for n_, end, bed, top in ch:
+            sp = self._sp(top, -1e5, 1e5, 3, 0.05); sp.setToolTip(f"Top EL of {n_} at {node}")
+            sp.editingFinished.connect(lambda n_=n_, sp=sp: w.node_set_top(node, n_, sp.value()))
+            rows.append((f"{n_} ({'start' if end == 'up' else 'end'}) top", sp)); rows.append(("   bed EL (m)", self._ro(f"{bed:.3f}   h = {top - bed:.3f}")))
+        mt = QComboBox(); mt.addItem("Highest top", "max"); mt.addItem("Lowest top", "min"); [mt.addItem(f"Same as {n_}", n_) for n_, *_ in ch]
+        b1 = QPushButton("Match tops at this node"); b1.clicked.connect(lambda: w.node_match_tops(node, mt.currentData()))
+        others = QComboBox(); others.addItem("(choose node)", ""); [others.addItem(k, k) for k in sorted(w.inp.nodes()) if k != node]
+        b2 = QPushButton("Match bed to the node above"); b2.clicked.connect(lambda: w.node_match_bed(others.currentData(), node))
+        sl = self._sp(0.2, -100, 100, 3, 0.05); b3 = QPushButton("Set that node's bed by slope (%) from here"); b3.clicked.connect(lambda: w.node_slope_to(node, others.currentData(), sl.value()))
+        rows += [("Match to", mt), ("", b1), ("Other node", others), ("", b2), ("Slope (%)", sl), ("", b3)]
+        self._group("Channels at this node (bed / top EL)", rows)
+
     def _top_group(self, c):
         """Seperti 'top constraint' di Revit: tinggi bibir dinding = referensi (jalan / rim node / absolut) + lebihan."""
         from ..core import quantities as Q
@@ -327,7 +345,9 @@ class PropertiesPalette(QWidget):
         bu, bd, tu, td = edit.link_tops(w.inp, c.name)
         f["top_up"], f["top_dn"] = self._sp(tu, -1e5, 1e5, 3, 0.05), self._sp(td, -1e5, 1e5, 3, 0.05)
         bt = QPushButton("Set top to these elevations"); bt.clicked.connect(lambda: w.set_top_elev(c.name, f["top_up"].value(), f["top_dn"].value()))
-        self._group("Top elevation (type it)", [("Top EL upstream (m)", f["top_up"]), ("Top EL downstream (m)", f["top_dn"]), ("", bt), ("", self._ro("Bed stays on the junction inverts; height = top − bed (larger end)."))])
+        be = QPushButton("Edit profile (size, wall, rebar, joints)…"); be.clicked.connect(lambda: w.section_editor(c.name))
+        self._group("Elevations", [("Bed EL up / down (m)", self._ro(f"{bu:.3f} / {bd:.3f}")), ("Top EL upstream (m)", f["top_up"]), ("Top EL downstream (m)", f["top_dn"]), ("", bt),
+                                   ("", self._ro("Bed = junction invert. Type the top EL, or edit bed and top for every channel at the node (select the node).")), ("", be)])
         rows = [("Reference", f["top_mode"]), ("Top above reference (m)", f["top_extra"]), ("Absolute elevation (m)", f["top_abs"])]
         if rep:
             rows += [("Wall top up / down (m)", self._ro(f"{rep['top_up']:.3f} / {rep['top_dn']:.3f}")),
@@ -340,7 +360,7 @@ class PropertiesPalette(QWidget):
             b1 = QPushButton("Apply FLAT-road top"); b1.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, "abs", f["top_extra"].value(), opt["flat_ref"]))
             b2 = QPushButton("Apply SLOPED-road top"); b2.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, "road", f["top_extra"].value(), 0.0)); rows += [("", b1), ("", b2)]
         b = QPushButton("Set wall height to this top"); b.clicked.connect(lambda: w.fit_top_dialog_apply(c.name, f["top_mode"].currentData(), f["top_extra"].value(), f["top_abs"].value())); rows.append(("", b))
-        self._group("Top of ditch (above road)", rows)
+        self._group("Auto top from road / ground (optional)", rows)
         for k in ("top_mode", "top_extra", "top_abs"): f.pop(k, None) if False else None
 
     def _precast_group(self, c):
@@ -444,7 +464,8 @@ class RevitUI:
         ib = P("Backdrop"); ib.big("Add\nbackdrop", "BD", self.backdrop_load, "#6a1b9a", "AutoCAD DXF (scaled), PDF or image as a background under the network"); ib.big("Calibrate\n(2 points)", "⌖", self.backdrop_calibrate, "#c62828", "Click two known points on the picture and enter their real coordinates")
         ib.big("Manage", "≣", self.backdrop_manager, "#5b6b7c"); ib.big("Place /\nscale", "⤢", self.backdrop_place, "#5b6b7c"); ib.big("DXF\nlayers", "L", self.backdrop_layers, "#5b6b7c"); ib.big("Unload\nall", "✕", self.backdrop_unload, "#5b6b7c")
         i2 = P("Link BIM"); i2.big("IFC\nfootprints", "IFC", self.bim_link_footprints, "#ef6c00", "Link an IFC model as a 2D backdrop (building outlines)")
-        R.add_tab("Insert", [i1, ib, i2])
+        i3 = P("Road"); i3.big("Road\ndesign", "RD", self.road_designer, "#00838f", "Road cross-section (ROW) and channel position. Build your own, or import from CAD (DXF) / PDF; create roads from XY or a CAD centreline")
+        R.add_tab("Insert", [i1, ib, i2, i3])
         # Analyze
         a1 = P("Simulation"); a1.big("Run", "▶", self.run, "#2e7d32"); a1.big("Options", "⚙", self.sim_options, "#5b6b7c"); a1.big("Check\nmodel", "✓", self.run_audit, "#ef6c00"); a1.big("Check\nCAD input", "CK", self.run_cad_check, "#ef6c00")
         a2 = P("Results on map"); a2.big("Links\nQ/Qfull", "Q", lambda: self._set_legend("links", "qfull"), "#c62828"); a2.big("Nodes\ndepth", "D", lambda: self._set_legend("nodes", "depth"), "#c62828")
@@ -467,10 +488,10 @@ class RevitUI:
         t1.big("Fit", "▣", lambda: (self.tabs.setCurrentWidget(self.view3d), self.view3d.fit()), "#5b6b7c")
         t2 = P("Display"); t2.big("Ortho", "O", lambda on: self.view3d.chk_toggle("ortho", on), "#5b6b7c", checkable=True); t2.big("Water", "W", lambda on: self.view3d.chk_toggle("show_water", on), "#1565c0", checkable=True).setChecked(True)
         t2.big("Wire-\nframe", "#", lambda on: self.view3d.chk_toggle("wire", on), "#5b6b7c", checkable=True)
-        t3 = P("Export"); t3.big("Save\nimage", "PNG", lambda: self.anim_save_frame(), "#ef6c00"); t3.big("IFC\nmodel", "IFC", self.bim_export_ifc, "#ef6c00")
+        t3 = P("Export"); t3.big("Save\nimage", "PNG", lambda: self.anim_save_frame(), "#ef6c00"); t3.big("IFC\nmodel", "IFC", self.bim_export_ifc, "#ef6c00"); t3.big("STEP\nsolids", "STP", self.bim_export_step, "#ef6c00")
         R.add_tab("3D", [t1, t2, t3])
         # BIM
-        b1 = P("Export"); b1.big("IFC4\nmodel", "IFC", self.bim_export_ifc, "#ef6c00", "Export the network as IFC4 for Revit / Navisworks"); b1.big("JSON\n(Dynamo)", "{ }", self.bim_export_json, "#ef6c00"); b1.big("Schedules\n(CSV)", "▦", self.bim_export_csv, "#ef6c00")
+        b1 = P("Export"); b1.big("IFC4\nmodel", "IFC", self.bim_export_ifc, "#ef6c00", "Export the network as IFC4 for Revit / Navisworks"); b1.big("STEP\nsolids", "STP", self.bim_export_step, "#ef6c00", "3D precast solids with colours from the last run (OpenCASCADE)"); b1.big("Profile\nsheet", "PF", self.profile_sheet, "#ef6c00", "Longitudinal profile PDF + DXF + CSV from a node downstream"); b1.big("JSON\n(Dynamo)", "{ }", self.bim_export_json, "#ef6c00"); b1.big("Schedules\n(CSV)", "▦", self.bim_export_csv, "#ef6c00"); b1.big("Concrete\ntake-off", "m³", self.takeoff_csv, "#ef6c00", "Concrete, joints, formwork, rebar and bedding per channel + chambers (CSV)")
         b2 = P("Update from BIM"); b2.big("Read IFC\nparameters", "⟲", self.bim_update_from_ifc, "#2e7d32", "Apply edited SWMMStudio_* parameters from an IFC back into this model"); b2.big("IFC\nfootprints", "IFC", self.bim_link_footprints, "#ef6c00")
         R.add_tab("BIM", [b1, b2])
         # View

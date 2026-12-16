@@ -1,0 +1,17 @@
+[package]
+name = "swmm_rs"
+version = "0.1.0"
+edition = "2021"
+description = "Fast helpers for SWMM Studio (streaming DXF slimmer)"
+
+[lib]
+name = "swmm_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.26", features = ["extension-module", "abi3-py39"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
