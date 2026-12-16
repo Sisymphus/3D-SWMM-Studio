@@ -152,7 +152,7 @@ class Canvas(QWidget):
                 c = allC[i]; poly = QPolygonF([QPointF(sx[i, k], sy[i, k]) for k in range(4)])
                 if wire: p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(c[0], c[1], c[2]), 0.8))
                 else:
-                    p.setBrush(QColor(c[0], c[1], c[2], c[3])); p.setPen(edge if c[3] > 200 or i < nS else Qt.NoPen)
+                    p.setBrush(QColor(c[0], c[1], c[2], c[3])); p.setPen(QPen(QColor(c[0], c[1], c[2], c[3]), 0.8) if (i < nS and sc.tags[i] == "T") else (edge if c[3] > 200 or i < nS else Qt.NoPen))
                 p.drawPolygon(poly)
         for pts, rgba, w in sc.lines:
             sx, sy, zc = self.project(self.V(pts))
@@ -209,6 +209,7 @@ class Canvas(QWidget):
         p.restore()
 
     def _overlay(self, p):
+        from . import fx3d; fx3d.paint(self, p)
         o = self.o; p.setFont(QFont("Sans", 8)); p.setPen(QColor(100, 100, 100))
         p.drawText(QPointF(8, 14), f"3D · vertical ×{o.vexag:g} · {'orthographic' if o.ortho else 'perspective'}   |   drag = orbit, Shift/right-drag = pan, wheel = zoom, click = select, double-click = fit")
         lab = o.win.net_view.anim_label if o.show_time else ""
@@ -227,7 +228,7 @@ class View3D(QWidget):
     def __init__(self, win):
         super().__init__(); self.win = win; self.scene = None; self.dirty = True; self.has_frame = False
         self.vexag, self.ortho, self.wire, self.labels, self.show_water, self.show_catch, self.show_backdrop, self.show_time = 5.0, False, False, True, True, True, True, True
-        self.color_cap = True
+        self.color_cap = True; self.show_terrain = True; self.rain_on = True; self.particles_on = True
         self.bg = QColor(244, 246, 249); self.c0 = (0.0, 0.0, 0.0); self.extent = (0, 0, 100, 100); self.grid_step = 10.0; self.ground_z = 0.0; self.ground_auto = True
         self._frame = None; self._water = (None, []); self._water_dirty = True
         self.chks = {}
@@ -240,6 +241,8 @@ class View3D(QWidget):
         def chk(text, attr, tip=""):
             c = QCheckBox(text); c.setChecked(getattr(self, attr)); c.setToolTip(tip); c.toggled.connect(lambda on, a=attr: self._set(a, on)); self.chks[attr] = c; h.addWidget(c); return c
         chk("Ortho", "ortho"); chk("Water", "show_water"); chk("Labels", "labels"); chk("Catchments", "show_catch"); chk("Backdrop", "show_backdrop"); chk("Wireframe", "wire"); chk("Capacity colors", "color_cap", "After a run: green < 0.8, orange 0.8-1.0 (near capacity), red >= 1.0 or flooding (Q/Qfull of the whole channel, all parallel units)")
+        chk("Terrain", "show_terrain", "Ground surface from the DEM (Ground from DEM) or from the node ground elevations, coloured by elevation with hillshade")
+        chk("Rain", "rain_on", "Rain animation that follows the rain gage time series while the simulation plays"); chk("Flow particles", "particles_on", "Moving particles in the channels (speed and direction from the simulation)")
         h.addWidget(QLabel("Vertical ×")); self.sp = QDoubleSpinBox(); self.sp.setRange(1, 100); self.sp.setValue(self.vexag); self.sp.setSingleStep(1); self.sp.setToolTip("Vertical exaggeration — elevations are small compared to plan dimensions")
         self.sp.valueChanged.connect(lambda x: self._set("vexag", x)); h.addWidget(self.sp)
         h.addWidget(QLabel("Ground z")); self.gz = QDoubleSpinBox(); self.gz.setRange(-1e4, 1e5); self.gz.setDecimals(2); self.gz.setToolTip("Elevation of the ground plane / backdrop (auto = highest rim)")
@@ -285,7 +288,7 @@ class View3D(QWidget):
         setattr(self, attr, val)
         if attr == "vexag": self._water_dirty = True
         if attr in ("show_water",): self._water_dirty = True
-        if attr == "show_catch": self.dirty = True; self.ensure()
+        if attr in ("show_catch", "show_terrain"): self.dirty = True; self.ensure()
         self.canvas.update()
 
     def _ground_changed(self, val):
@@ -426,8 +429,33 @@ class View3D(QWidget):
             for name, poly in w.net_view.polys.items():
                 P3 = np.array([[x - cx, y - cy, zg] for x, y in poly])
                 if len(P3) >= 3: sc.add_poly(P3, (110, 185, 110, 90), "C:" + name); sc.lines.append((np.vstack([P3, P3[:1]]), (60, 140, 60, 200), 1.0))
+        if self.show_terrain:
+            try: self._terrain_quads(sc, cx, cy, z0)
+            except Exception as ex: print("terrain skipped:", ex)
         self._zrange = (0.0, zmax)
         return sc
+
+    def _terrain_quads(self, sc, cx, cy, z0, n=64):
+        """Permukaan tanah: dari DEM yang dimuat (win.terrain) atau dari elevasi tanah node. Warna menurut elevasi + hillshade, semi-transparan agar saluran terlihat."""
+        from ..core import dem
+        w = self.win; T = getattr(w, "terrain", None) or dem.from_nodes(w.road, w.nodes)
+        if T is None: return
+        xa, ya, xb, yb = self.extent; X, Y, Z = T.mesh((xa + cx, ya + cy, xb + cx, yb + cy), n)
+        ok = ~np.isnan(Z); lo, hi = float(np.nanmin(Z)), float(np.nanmax(Z)); span = max(hi - lo, 1e-6)
+        gy, gx = np.gradient(Z, (yb - ya) / (n - 1), (xb - xa) / (n - 1)); k = 3.0                      # hillshade, cahaya dari barat laut
+        nx, ny, nz = -gx * k, -gy * k, np.ones_like(Z); nl = np.sqrt(nx ** 2 + ny ** 2 + nz ** 2); L = np.array([-0.5, 0.5, 0.7]); L /= np.linalg.norm(L)
+        sh = np.clip((nx * L[0] + ny * L[1] + nz * L[2]) / nl, 0.25, 1.0)
+        ramp = [(0.0, (70, 130, 95)), (0.3, (150, 190, 105)), (0.6, (220, 200, 125)), (0.85, (190, 150, 100)), (1.0, (150, 115, 95))]
+        def col(t, s_):
+            for (a, ca), (b, cb) in zip(ramp, ramp[1:]):
+                if t <= b: f = (t - a) / (b - a); return tuple(int((ca[i] + (cb[i] - ca[i]) * f) * (0.55 + 0.45 * s_)) for i in range(3))
+            return ramp[-1][1]
+        for i in range(n - 1):
+            for j in range(n - 1):
+                if not (ok[i, j] and ok[i + 1, j] and ok[i + 1, j + 1] and ok[i, j + 1]): continue
+                zz = [Z[i, j], Z[i, j + 1], Z[i + 1, j + 1], Z[i + 1, j]]; t = (sum(zz) / 4 - lo) / span; s_ = (sh[i, j] + sh[i + 1, j + 1]) / 2
+                q = np.array([[X[i, j] - cx, Y[i, j] - cy, zz[0] - z0], [X[i, j + 1] - cx, Y[i, j + 1] - cy, zz[1] - z0], [X[i + 1, j + 1] - cx, Y[i + 1, j + 1] - cy, zz[2] - z0], [X[i + 1, j] - cx, Y[i + 1, j] - cy, zz[3] - z0]])
+                sc.add(q, col(t, s_) + (150,), "T")
 
     # ---- komponen desain manual (bak, terjunan, tangga, gorong-gorong, inlet)
     @staticmethod

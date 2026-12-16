@@ -204,3 +204,11 @@ Dialog Precast: *Max channel width* (mis. 3 m), *Max channels per road* (2 = kir
 - **From CAD (DXF) / From PDF**: membaca baris angka dimensi horizontal di gambar potongan. Teks PDF harus teks asli (bukan hasil plot yang diubah jadi garis). Jenis strip hanya tebakan dari template, cek lagi.
 - **Editor profil saluran > Read dimensions from PDF / DXF**: menebak lebar, tinggi, tebal dinding (atas dan dasar), pelat dasar, dan pasir urug dari angka dimensi gambar detail precast. Hasilnya tebakan, cocokkan dengan gambar.
 - **Ekstensi Rust (opsional)** di folder `rust/`: untuk DXF raksasa. Masterplan 134 MB: scan layer 0,2 detik (sebelumnya ±18 detik), impor CAD 11 detik (sebelumnya 85 detik), hasil sama persis. Tanpa ekstensi, aplikasi memakai ezdxf seperti biasa.
+
+
+## Skenario, kalibrasi, terrain DEM, package, animasi hujan dan aliran
+- **Analyze > Studies > Scenario manager**: simpan model aktif sebagai skenario, jalankan semua, bandingkan debit puncak outfall, volume banjir, jumlah saluran OVER/NEAR, Q/Qfull maks, panjang, beton, sambungan. Selisih terhadap skenario pertama (hijau = lebih baik). Bisa restore dan ekspor CSV. Disimpan di `<model>.scenarios/`.
+- **Analyze > Studies > Calibration**: muat CSV observasi (waktu dalam jam atau tanggal-jam, nilai), pilih debit saluran atau kedalaman node, skala parameter dengan pengali (lebar/imperviousness/slope subcatchment, n Manning, depression storage, infiltrasi, n saluran, hujan), Run, lihat NSE, RMSE, PBIAS, R2, KGE, error puncak dan geser waktu puncak. "Apply to model" menulis pengali ke model (bisa di-undo). Hujan diskalakan lewat nilai TIMESERIES (SCF di SWMM hanya untuk salju). Belum ada optimasi otomatis.
+- **Insert > Terrain > Ground from DEM**: GeoTIFF, ASCII grid, XYZ atau titik DXF; mengisi elevasi tanah node dan terrain 3D (warna elevasi + hillshade). Path DEM tersimpan di .road.json. Delineasi DAS dari DEM belum ada.
+- **Manage > Package project / Open package**: zip model, data jalan, backdrop (dan hasil bila dipilih).
+- **Tampilan 3D**: centang Terrain, Rain, Flow particles. Intensitas hujan mengikuti deret hujan model saat animasi, butiran air bergerak di saluran sesuai kecepatan dan arah aliran hasil simulasi.

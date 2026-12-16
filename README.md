@@ -224,3 +224,11 @@ Precast dialog: *Max channel width* (e.g. 3 m), *Max channels per road* (2 = one
 - **From CAD (DXF) / From PDF**: reads the row of horizontal dimension numbers of a cross-section drawing (PDF text must be real text, not outlines). Strip kinds are only a guess from the current template; check them.
 - **Channel profile editor > Read dimensions from PDF / DXF**: guesses width, height, wall (top and base), slab and bedding from the dimension numbers of a precast detail. It is a guess to check against the drawing.
 - **Rust extension (optional)** in `rust/`: streams huge DXF files and drops the blocks / objects the importer never reads. On a 134 MB masterplan: layer scan 0.2 s (was ~18 s) and CAD import 11 s (was 85 s), with identical results. Without it the app uses ezdxf as before.
+
+
+## Scenarios, calibration, DEM terrain, package, rain/flow animation
+- **Analyze > Studies > Scenario manager**: save the current model as a named scenario, run all, compare outfall peak/volume, flooding, over/near-capacity channels, max Q/Qfull, length, concrete and joints side by side (deltas vs the first scenario, green = better). Restore a scenario or export the comparison to CSV. Stored in `<model>.scenarios/`.
+- **Analyze > Studies > Calibration**: load observed CSV (time as hours or date-time, value), pick a channel flow or node depth, scale subcatchment width / imperviousness / slope, Manning n, depression storage, infiltration, conduit n and rainfall with multipliers, Run, and read NSE, RMSE, PBIAS, R2, KGE, peak error and peak timing. "Apply to model" writes the multipliers (undoable). Rainfall is scaled through the TIMESERIES values (the gage SCF only corrects snow in SWMM). No automatic optimiser.
+- **Insert > Terrain > Ground from DEM**: GeoTIFF, ASCII grid, XYZ or DXF points; sets node ground elevations and feeds the 3D terrain (colour by elevation + hillshade). The DEM path is saved in the .road.json. Watershed delineation from a DEM is not included.
+- **Manage > Package project / Open package**: zip of model, road data, scenarios sidecars, backdrops (and optionally results).
+- **3D view**: Terrain, Rain and Flow particles checkboxes; rain intensity follows the model rain series during the animation; beads move along channels with the simulated velocity and flow direction.

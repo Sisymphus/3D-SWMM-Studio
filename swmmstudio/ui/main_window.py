@@ -176,7 +176,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         self.inp, self.inp_path = inp, path
         self.undo_stack, self.redo_stack, self.dirty, self.pending_node = [], [], False, None
         self.nodes, self.conduits = inp.nodes(), inp.conduits()
-        self.road, self.result = RoadProject(), None
+        self.road, self.result, self.terrain = RoadProject(), None, None
         self.site = load_site(path.rsplit(".", 1)[0] + ".site.json")
         _fill(self.t_nodes, [(n.name, n.kind, n.invert, n.max_depth, n.invert + n.max_depth, n.x, n.y) for n in self.nodes.values()])
         rows = []
@@ -263,7 +263,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
     def open_road(self, path: str | None = None):
         path = path if isinstance(path, str) else QFileDialog.getOpenFileName(self, "Open road data", "", "Road JSON (*.json)")[0]
         if not path: return
-        self.road = RoadProject.load(path); self._refresh_road()
+        self.road = RoadProject.load(path); self._refresh_road(); self._load_terrain()
         self.statusBar().showMessage(f"{len(self.road.roads)} roads, {len(self.road.placements)} channel placements loaded")
 
     def save_road(self):
@@ -592,6 +592,49 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         if self.inp is None: self.statusBar().showMessage("No model open"); return
         from .top_table_dialog import TopTableDialog
         TopTableDialog(self).exec()
+
+    def _load_terrain(self):
+        self.terrain = None
+        if self.road.dem and os.path.isfile(self.road.dem):
+            try:
+                from ..core import dem as _D
+                self.terrain = _D.load(self.road.dem)
+            except Exception as e: self.statusBar().showMessage(f"Terrain not loaded: {e}")
+
+    def dem_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .study_dialogs import DemDialog
+        DemDialog(self).exec()
+
+    def scenario_dialog(self):
+        if self.inp is None: self.statusBar().showMessage("No model open"); return
+        from .study_dialogs import ScenarioDialog
+        ScenarioDialog(self).exec()
+
+    def calib_dialog(self):
+        if self.inp is None or not self.nodes: self.statusBar().showMessage("No model open"); return
+        from .study_dialogs import CalibDialog
+        CalibDialog(self).exec()
+
+    def package_project(self):
+        if self.inp is None or not self._ensure_saved(): return
+        from ..core import package as PK
+        p = QFileDialog.getSaveFileName(self, "Package project", os.path.splitext(self.inp_path)[0] + ".swmmpkg.zip", "Zip (*.zip)")[0]
+        if not p: return
+        res = QMessageBox.question(self, "Package", "Include the last results (.rpt / .out)?") == QMessageBox.Yes
+        try: n = PK.pack(self.inp_path, p, results=res, backdrops=True)
+        except Exception as e: QMessageBox.critical(self, "Package", str(e)); return
+        self.statusBar().showMessage(f"Packaged {len(n)} files: {p}")
+
+    def open_package(self):
+        from ..core import package as PK
+        p = QFileDialog.getOpenFileName(self, "Open package", "", "Zip (*.zip)")[0]
+        if not p: return
+        d = QFileDialog.getExistingDirectory(self, "Extract to folder")
+        if not d: return
+        try: inp = PK.unpack(p, d)
+        except Exception as e: QMessageBox.critical(self, "Package", str(e)); return
+        self.open_inp(inp)
 
     def road_designer(self):
         if self.inp is None: self.statusBar().showMessage("No model open"); return

@@ -465,7 +465,8 @@ class RevitUI:
         ib.big("Manage", "≣", self.backdrop_manager, "#5b6b7c"); ib.big("Place /\nscale", "⤢", self.backdrop_place, "#5b6b7c"); ib.big("DXF\nlayers", "L", self.backdrop_layers, "#5b6b7c"); ib.big("Unload\nall", "✕", self.backdrop_unload, "#5b6b7c")
         i2 = P("Link BIM"); i2.big("IFC\nfootprints", "IFC", self.bim_link_footprints, "#ef6c00", "Link an IFC model as a 2D backdrop (building outlines)")
         i3 = P("Road"); i3.big("Road\ndesign", "RD", self.road_designer, "#00838f", "Road cross-section (ROW) and channel position. Build your own, or import from CAD (DXF) / PDF; create roads from XY or a CAD centreline")
-        R.add_tab("Insert", [i1, ib, i2, i3])
+        i4 = P("Terrain"); i4.big("Ground\nfrom DEM", "DEM", self.dem_dialog, "#2e7d32", "Load a DEM (GeoTIFF, ASCII grid, XYZ, DXF) for the 3D terrain and to set node ground elevations")
+        R.add_tab("Insert", [i1, ib, i2, i3, i4])
         # Analyze
         a1 = P("Simulation"); a1.big("Run", "▶", self.run, "#2e7d32"); a1.big("Options", "⚙", self.sim_options, "#5b6b7c"); a1.big("Check\nmodel", "✓", self.run_audit, "#ef6c00"); a1.big("Check\nCAD input", "CK", self.run_cad_check, "#ef6c00")
         a2 = P("Results on map"); a2.big("Links\nQ/Qfull", "Q", lambda: self._set_legend("links", "qfull"), "#c62828"); a2.big("Nodes\ndepth", "D", lambda: self._set_legend("nodes", "depth"), "#c62828")
@@ -475,7 +476,9 @@ class RevitUI:
         a4 = P("Quantities"); a4.big("Volumes /\ntop of ditch", "m³", self.quantities_dialog, "#ef6c00", "Concrete, excavation, backfill, formwork per channel + set wall top above road for all channels")
         a4.big("Top elevation\nflat / sloped", "⇅", self.top_table_dialog, "#ef6c00", "Top elevation of every channel: flat road (one level) and sloped road (follows the road); apply to all channels")
         a4.big("Precast fit\nadd / cut", "U", self.precast_dialog, "#ef6c00", "Per channel: precast unit, height to ADD above the unit, amount CUT from it, and walls standing proud of the ground")
-        R.add_tab("Analyze", [a1, a2, a3, a4])
+        a5 = P("Studies"); a5.big("Scenario\nmanager", "SC", self.scenario_dialog, "#6a1b9a", "Save model versions, run them all and compare peak flow, flooding, capacity and concrete side by side")
+        a5.big("Calibration", "CAL", self.calib_dialog, "#6a1b9a", "Observed vs simulated with NSE / RMSE / PBIAS / R² / KGE; multipliers on subcatchment, channel and rain parameters")
+        R.add_tab("Analyze", [a1, a2, a3, a4, a5])
         # Animate
         n1 = P("Player"); n1.big("Play /\nPause", "▶", self.anim_toggle, "#2e7d32", "F6"); n1.big("Step\nback", "◀", lambda: self.anim_step(-1), "#5b6b7c"); n1.big("Step\nforward", "▶|", lambda: self.anim_step(1), "#5b6b7c"); n1.big("Rewind", "⏮", lambda: self.anim_goto(0), "#5b6b7c")
         n2 = P("Display"); n2.big("Animation\npanel", "AP", lambda on: self.dock_anim.setVisible(on), "#00838f", checkable=True)
@@ -509,7 +512,8 @@ class RevitUI:
         m1 = P("Project"); m1.big("Summary", "Σ", self.project_summary, "#5b6b7c"); m1.big("Details", "i", self.project_details, "#5b6b7c")
         m2 = P("Settings"); m2.big("Preferences", "⚙", self.program_options, "#5b6b7c"); m2.big("Tools", "T", self.configure_tools, "#5b6b7c")
         m3 = P("Help"); m3.big("User\nguide", "?", lambda: self.open_help("UserGuide.chm"), "#5b6b7c"); m3.big("Units", "u", self.help_units, "#5b6b7c")
-        R.add_tab("Manage", [m1, m2, m3])
+        m4 = P("Package"); m4.big("Package\nproject", "ZIP", self.package_project, "#ef6c00", "Zip the model, road data, backdrops (and optionally results) into one file to send"); m4.big("Open\npackage", "OPN", self.open_package, "#ef6c00", "Extract a package and open it")
+        R.add_tab("Manage", [m1, m2, m3, m4])
         # ----- susun pusat: quick bar + ribbon + view tabs
         self.tabs.setObjectName("views"); self.tabs.setDocumentMode(True)
         c = QWidget(); v = QVBoxLayout(c); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); v.addWidget(q); v.addWidget(R); v.addWidget(self.tabs, 1)

@@ -140,6 +140,7 @@ class AnimActions:
     # ---- siklus hidup
     def anim_reset(self):
         """Dipanggil setelah simulasi baru / model berubah."""
+        self.anim_t_h = None
         if not hasattr(self, "anim_panel"): return
         self._an = None; r = self.result; self._anim_timer.stop(); self.anim_playing = False; self.anim_panel.bplay.setText("▶")
         n = len(r.times) if r is not None else 0
@@ -198,7 +199,7 @@ class AnimActions:
         n = len(A["t"]); pos = min(max(self.anim_pos, 0.0), n - 1)
         if not from_slider:
             P.sl.blockSignals(True); P.sl.setValue(int(round(pos))); P.sl.blockSignals(False)
-        i = int(pos); t_h = A["t"][i] + (A["t"][min(i + 1, n - 1)] - A["t"][i]) * (pos - i)
+        i = int(pos); t_h = A["t"][i] + (A["t"][min(i + 1, n - 1)] - A["t"][i]) * (pos - i); self.anim_t_h = float(t_h)
         P.lbl.setText(f"T+ {fmt_time(t_h / 24.0)}   frame {pos + 1:.1f}/{n}"); P.plot.set_cursor(pos)
         s = self.anim_sample(pos); depth, head, flow, vel = s; r = self.result
         nm, lm = P.cn.currentIndex(), P.cl.currentIndex()
