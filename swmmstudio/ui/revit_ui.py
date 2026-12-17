@@ -425,7 +425,6 @@ class RevitUI:
         # Drainage
         d1 = P("Nodes"); d1.big("Junction", "J", T("junction"), "#1565c0"); d1.big("Outfall", "OF", T("outfall"), "#c62828"); d1.big("Reservoir", "R", T("storage"), "#00838f")
         d2 = P("Conveyance"); d2.big("Channel", "→", T("link"), "#1565c0", "Draw channels: click start, then end points")
-        dr = P("Road"); dr.big("Road\ncentreline", "═", T("road"), "#5b6b7c", "Click the centreline points on the 2D map, Enter / right-click to finish; then set widths for road, median, sidewalk, utility ... (left and right can differ, 0 = absent)"); dr.big("Edit road\nwidths", "↔", self.road_edit_widths, "#5b6b7c"); dr.big("Delete\nroad", "✕", self.road_delete_pick, "#c62828")
         d3 = P("Catchment"); d3.big("Catchment", "▱", T("catchment"), "#2e7d32"); d3.big("Link\ncatchment", "→●", T("catchlink"), "#2e7d32", "Click a catchment, then click the node or channel point where its water enters the network (no dialog). Shift+click = add another direction (equal split)"); d3.big("Split\ncatchment", "✂", T("catchsplit"), "#2e7d32", "Cut a catchment polygon into parts: click point A then point B (cut line)"); d3.big("Divide\ninto N…", "÷", lambda *_: self.catchment_divide_n(), "#2e7d32", "Divide a catchment into N equal-area parts"); d3.big("Split flow…", "%", lambda *_: self.catchment_connect(), "#2e7d32", "Dialog: choose targets and the percentage of each direction (also: double-click the green dot on the map)")
         d4 = P("Settings"); d4.big("Defaults", "⚙", self.defaults_dialog, "#5b6b7c"); d4.big("Rainfall", "☂", self.rain_dialog, "#1565c0")
         d5 = P("Structures (manual)"); K_ = lambda k: (lambda *_: self.component_add(k))
@@ -440,7 +439,8 @@ class RevitUI:
         d7.big("Outlet to\nreservoir", "RI", lambda *_: self.set_role_selected("RES_IN"), "#00838f", "Mark the selected junction as an outlet INTO a reservoir (cyan triangle)")
         d7.big("Ordinary\noutlet", "OF", lambda *_: self.set_role_selected("OUTFALL"), "#c62828", "Mark the selected node as an ordinary outlet (outfall)")
         d7.big("Reservoir\nrain", "☔", lambda *_: self.reservoir_rain(), "#00838f", "Add the rain falling on the reservoir surface (SWMM does not count it unless a surface-rain subcatchment exists)"); d7.big("Reservoir\nreport", "RV", self.reservoir_report, "#6a1b9a", "Storage, inflow and outflow of each reservoir from the last run")
-        R.add_tab("Drainage", [d1, d2, d3, d5, d7, d6, d4])
+        dr = P("Road"); dr.big("Road\ncentreline", "═", T("road"), "#5b6b7c", "Click the centreline points on the 2D map, Enter / right-click to finish; then set widths for road, median, sidewalk, utility ... (left and right can differ, 0 = absent)"); dr.big("Edit road\nwidths", "↔", self.road_edit_widths, "#5b6b7c"); dr.big("Delete\nroad", "✕", self.road_delete_pick, "#c62828")
+        R.add_tab("Drainage", [d1, d2, dr, d3, d5, d7, d6, d4])
         # Draw (AutoCAD-style 2D drafting) -- tombol memanggil perintah yang sama dengan command line
         C = lambda name: (lambda *_: self.cad_cmd(name))
         def S(items): return [(t, g, C(cmd), col) for (t, g, cmd, col) in items]

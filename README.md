@@ -122,6 +122,7 @@ contoh_kawasan.*   small sample model and DXF
 
 ## Documentation
 
+- [Panduan lengkap semua tool dan fungsi (Bahasa Indonesia, PDF)](docs/PANDUAN_LENGKAP_ID.pdf) · [Markdown](docs/PANDUAN_LENGKAP_ID.md)
 - [Panduan lengkap (Bahasa Indonesia)](docs/PANDUAN_ID.md)
 - [CAD input rules](docs/PANDUAN_CAD_INPUT.md)
 - EPA SWMM manuals: *Help → Help Topics* (bundled `UserGuide.chm`)
@@ -261,6 +262,6 @@ Screenshots use the bundled sample (`contoh_kawasan.inp`) with a made-up design 
 - **Warning list**: ROW clashes tab in the Problems panel. Design options = Scenario manager.
 
 ## Roads: draw, edit, delete
-- **+ Road** tool (2D map, or Draw tab > Road): click the centreline, Enter / right-click to finish, then fill the width form (median, road, kerb, sidewalk, landscape, drain strip, utility; left and right can differ, 0 = absent).
-- **Edit road widths** and **Delete road** are in the Draw tab; the **Delete** tool also removes a road (click on its strip) and a catchment.
+- **+ Road** tool (2D map, or Drainage tab > Road): click the centreline, Enter / right-click to finish, then fill the width form (median, road, kerb, sidewalk, landscape, drain strip, utility; left and right can differ, 0 = absent).
+- **Edit road widths** and **Delete road** are in the Drainage tab; the **Delete** tool also removes a road (click on its strip) and a catchment.
 - CAD import keeps arcs (polyline bulges) as smooth curves; junction corners of the ROW strips are rounded like CAD fillets (`row_sections.FILLET_R`).

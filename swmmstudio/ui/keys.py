@@ -27,6 +27,7 @@ EXPLICIT = {
     ("Analyze", "Run"): "F9", ("Analyze", "Problems"): "W", ("Analyze", "Links Q/Qfull"): "Q", ("Analyze", "Nodes depth"): "N",
     ("Analyze", "Clear colors"): "Shift+C",
 }
+EXPLICIT.update({("Drainage", "Road centreline"): "Ctrl+Alt+Shift+R", ("Drainage", "Edit road widths"): "Ctrl+Alt+Shift+E", ("Drainage", "Delete road"): "Ctrl+Alt+Shift+D"})   # eksplisit supaya shortcut otomatis tombol lain tidak bergeser
 CAD_TABS = {"Draw"}
 FIXED_STATIC = [("Undo", "Ctrl+Z"), ("Redo", "Ctrl+Y"), ("Redo (alt)", "Ctrl+Shift+Z"), ("Save", "Ctrl+S"), ("Run simulation", "F5"),
                 ("Edit selected object", "F2"), ("Delete selected", "Del"), ("Back to Select / clear selection", "Esc"), ("Animation play/pause", "F6"),
