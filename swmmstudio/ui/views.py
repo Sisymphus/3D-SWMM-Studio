@@ -227,7 +227,7 @@ class NetworkView(QWidget):
     def _build_row_paths(self, road):
         """Poligon ROW penuh (skala sebenarnya) sebagai QPainterPath dalam koordinat dunia; dihitung ulang hanya bila geometri jalan berubah."""
         from PySide6.QtGui import QPainterPath
-        sig = tuple((n, len(r.centerline), str(r.row_runs)) for n, r in road.roads.items()) if road else ()
+        sig = (tuple((n, len(r.centerline), str(r.row_runs)) for n, r in road.roads.items()), str(road.xs)) if road else ()
         if sig == getattr(self, "_row_sig", None): return
         self._row_sig = sig; self.row_paths = []; self.row_batas = QPainterPath(); self.row_plain = list(self.roads)
         if not road or not any(r.row_runs for r in road.roads.values()): return
@@ -655,7 +655,8 @@ class NetworkPanel(QWidget):
                               ("move", "Move", "Move a node"), ("catchment", "+ Catchment", "Draw a catchment polygon"),
                               ("catchsplit", "Split catchment", "Cut a catchment polygon into parts: click two points to define the cut line (the line is extended across the polygon)"),
                               ("catchlink", "Link catchment", "Click a catchment, then click the node or channel point where its water enters (Shift+click = add a second direction, split equally)"),
-                              ("delete", "Delete", "Delete a node or channel")):
+                              ("road", "+ Road", "Draw a road centreline: click the points, Enter or right-click to finish, then set the widths (road, median, sidewalk, utility ...)"),
+                              ("delete", "Delete", "Delete a node, channel, catchment or road (click on the road strip)")):
             b = QPushButton(lab); b.setCheckable(True); b.setToolTip(tip); self.grp.addButton(b); self.tool_btn[key] = b
             b.toggled.connect(lambda on, k=key: on and self.set_tool(k)); ebar.addWidget(_fit_btn(b))
         self.tool_btn["select"].setChecked(True)

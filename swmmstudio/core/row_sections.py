@@ -47,9 +47,10 @@ def kerb_block(cls): return sum(w for k, w, _ in TEMPLATES[cls] if k in ("KANSTI
 
 def extract_raw(dxf_path: str, out_json: str) -> dict:
     import ezdxf
+    from . import cad
     ms = ezdxf.readfile(dxf_path).modelspace(); out = {}
     for l in ["Jalan As 1", "ROW 60", "ROW 50", "ROW 32", "ROW 23", "ROW 26"]:
-        out[l] = [[tuple(p) for p in e.get_points("xy")] for e in ms.query(f'LWPOLYLINE[layer=="{l}"]')]
+        out[l] = [cad.lw_xy(e) for e in ms.query(f'LWPOLYLINE[layer=="{l}"]')]
     json.dump(out, open(out_json, "w")); return out
 
 
@@ -78,6 +79,30 @@ def classify(raw: dict, bbox=None, y_shift=30000.0, step=5.0):
             merged.append(list(r))
         roads.append({"pts": P, "len": L, "runs": [tuple(r) for r in merged]})
     return roads
+
+
+FILLET_R = 11.1      # radius sudut simpang (asphalt) ala CAD; lapis luar ikut konsentris (radius + lebar lapis di dalamnya)
+_FILLET_ORDER = ["RD_KANSTIN", "RD_PAVING", "RD_TAMAN", "RD_SALURAN", "RD_UTILITY"]
+
+
+def round_corners(out, r0=None):
+    """Sudut cekung di simpang/tikungan tajam dibulatkan seperti fillet CAD: gabungan tiap lapis (aspal+median, +kanstin, +paving, ...)
+    di-'closing' (buffer +r lalu -r). shortcut: lebar lapis untuk radius = rata-rata TEMPLATES (bukan lebar kelas aktual); celah antar jalan < 2r ikut terisi."""
+    from shapely.ops import unary_union
+    r = FILLET_R if r0 is None else r0
+    if r <= 0 or not out.get("RD_ASPAL"): return out
+    polys = lambda g: [x for x in getattr(g, "geoms", [g]) if x.geom_type == "Polygon" and x.area > 0.05]
+    clo = lambda g, rr: g.buffer(rr, 16).buffer(-rr, 16)
+    med = unary_union(out.get("RD_MEDIAN", [])) if out.get("RD_MEDIAN") else None
+    raw = unary_union(out["RD_ASPAL"] + out.get("RD_MEDIAN", [])); prev = clo(raw, r)
+    out["RD_ASPAL"] = polys(prev.difference(med) if med is not None else prev)
+    for lay in _FILLET_ORDER:
+        if not out.get(lay): continue
+        ws = [w for t in TEMPLATES.values() for _, w, l in t if l == lay and w > 0] or [0.0]
+        r += sum(ws) / len(ws); lay_raw = unary_union(out[lay]); raw = raw.union(lay_raw)
+        fill = clo(raw, r).difference(prev).difference(lay_raw).intersection(prev.buffer(max(ws), 16))   # isian sudut dibatasi selebar lapisnya
+        new = lay_raw.union(fill).difference(prev); out[lay] = polys(new); prev = prev.union(new)
+    return out
 
 
 def _band(sub, a, b, side):
@@ -118,7 +143,7 @@ def build_zones(roads):
         u = unary_union([g for g in gs if not g.is_empty])
         if lay != "RD_ASPAL" and asp is not None: u = u.difference(asp)
         out[lay] = [g for g in (getattr(u, "geoms", [u])) if g.geom_type == "Polygon" and g.area > 0.05]
-    return out, asp, edges, row_edges
+    return round_corners(out), asp, edges, row_edges
 
 
 _KIND_LAYER = {"MEDIAN": "RD_MEDIAN", "ASPAL": "RD_ASPAL", "KANSTIN": "RD_KANSTIN", "BAHU": "RD_KANSTIN", "PAVING BLOCK": "RD_PAVING",
@@ -157,7 +182,7 @@ def project_zones(road):
         u = unary_union([g for g in gs if not g.is_empty])
         if lay not in ("RD_ASPAL", "RD_MEDIAN") and asp is not None: u = u.difference(asp)
         out[lay] = [g for g in getattr(u, "geoms", [u]) if g.geom_type == "Polygon" and g.area > 0.05]
-    return out, [list(l.coords) for g in rowe for l in _lines(g)]
+    return round_corners(out), [list(l.coords) for g in rowe for l in _lines(g)]
 
 
 def clashes(zones, inp, wall=0.15, min_area=0.05):

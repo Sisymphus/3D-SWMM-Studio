@@ -259,3 +259,8 @@ Screenshots use the bundled sample (`contoh_kawasan.inp`) with a made-up design 
 - **Section callout**: true-scale ROW cross-section with the channels cut at a road station.
 - **Type Selector**: Properties panel, "Family types" group.
 - **Warning list**: ROW clashes tab in the Problems panel. Design options = Scenario manager.
+
+## Roads: draw, edit, delete
+- **+ Road** tool (2D map, or Draw tab > Road): click the centreline, Enter / right-click to finish, then fill the width form (median, road, kerb, sidewalk, landscape, drain strip, utility; left and right can differ, 0 = absent).
+- **Edit road widths** and **Delete road** are in the Draw tab; the **Delete** tool also removes a road (click on its strip) and a catchment.
+- CAD import keeps arcs (polyline bulges) as smooth curves; junction corners of the ROW strips are rounded like CAD fillets (`row_sections.FILLET_R`).

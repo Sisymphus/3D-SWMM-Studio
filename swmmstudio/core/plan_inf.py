@@ -24,7 +24,7 @@ def read_inf_lines(dxf_path: str, bbox, cache: str | None = None, layer: str = L
     inb = lambda x, y: bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]
     for e in ms.query(f'*[layer=="{layer}"]'):
         t = e.dxftype()
-        if t == "LWPOLYLINE": P = [(p[0], p[1]) for p in e.get_points("xy")]; P = P + [P[0]] if e.closed else P
+        if t == "LWPOLYLINE": from .cad import lw_xy; P = lw_xy(e); P = P + [P[0]] if e.closed else P
         elif t == "LINE": P = [(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)]
         else: continue
         if len(P) > 1 and any(inb(*q) for q in P): out.append(P)

@@ -46,6 +46,24 @@ def from_template(cls_name: str) -> XS:
     return XS(cls_name, [[k, float(w), slope.get(k, 0.0)] for k, w, _ in TEMPLATES[cls_name]])
 
 
+FORM_KINDS = [("MEDIAN", "Median"), ("ASPAL", "Road (asphalt)"), ("KANSTIN", "Kerb"), ("PAVING BLOCK", "Sidewalk (trotoar)"),
+              ("TAMAN", "Landscape"), ("SALURAN", "Drain strip"), ("SLOPE TAMAN UTILITY", "Utility / slope")]
+
+
+def xs_from_widths(name, right: dict, left: dict, slopes: dict | None = None) -> XS:
+    """Section dari lebar per jenis (kiri & kanan boleh beda, 0 = tidak ada), urut as -> luar."""
+    sl = {"ASPAL": 2.0, "PAVING BLOCK": 1.0, **(slopes or {})}
+    side = lambda d: [[k, float(d[k]), sl.get(k, 0.0)] for k, _ in FORM_KINDS if float(d.get(k, 0) or 0) > 0]
+    r, l = side(right), side(left)
+    return XS(name, r, None if r == l else l)
+
+
+def register(xs: XS):
+    """Daftarkan section buatan sendiri ke TEMPLATES (fungsi tabel/ekspor lama mencari kelas ROW di sana). shortcut: sisi kanan saja, kiri tidak dibedakan di tabel lama."""
+    from .row_sections import TEMPLATES, _KIND_LAYER
+    TEMPLATES[xs.name] = [(k, float(w), _KIND_LAYER.get(k, "RD_TAMAN")) for k, w, *_ in xs.right]
+
+
 def apply_to_road(xs: XS, road):
     """Isi parameter Road dari XS: lebar perkerasan, kemiringan melintang, bahu = kanstin + paving + taman."""
     road.half_width_right, road.half_width_left = xs.asphalt_edge("R"), xs.asphalt_edge("L")

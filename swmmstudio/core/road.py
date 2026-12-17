@@ -98,6 +98,10 @@ class RoadProject:
         p.ground = {k: float(v) for k, v in d.get("ground", {}).items()}
         p.sections = {k: dict(v) for k, v in d.get("sections", {}).items()}
         p.xs = {k: dict(v) for k, v in d.get("xs", {}).items()}
+        from . import xs as _xs
+        for k, v in p.xs.items():
+            try: _xs.register(_xs.XS.from_dict(v))
+            except Exception: pass
         p.dem = d.get("dem", ""); p.families = d.get("families", {}); p.fam_of = d.get("fam_of", {})
         from .components import from_json
         p.components = from_json(d.get("components"))

@@ -443,8 +443,13 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
                     self.statusBar().showMessage(f"Deleted {node}{extra} (Ctrl+Z to undo)")
             elif link:
                 self._edit(lambda: edit.delete_link(self.inp, link), f"Deleted {link} (Ctrl+Z to undo)")
+            elif (rd := self._road_at(x, y)) and not self.net_view.catch_pick(x, y):
+                if QMessageBox.question(self, "Delete road", f"Delete road '{rd}' and its ROW strips?") == QMessageBox.Yes:
+                    from .road_dialog import delete_road; delete_road(self, rd)
+            elif (cn := self.net_view.catch_pick(x, y)):
+                self.net_view.sel_catch = None; self._edit(lambda: edit.delete_subcatchment(self.inp, cn), f"Deleted catchment {cn} (Ctrl+Z to undo)")
             return
-        if tool == "catchment":
+        if tool in ("catchment", "road"):
             self._ensure_model(); self.net_view.poly.append((x, y)); self.net_view.update()
         if tool == "catchlink": self._catchlink_click(x, y, node, link)
         if tool == "catchsplit": self._catchsplit_click(x, y)
@@ -532,6 +537,10 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         if tool == "catchlink": self._cl_pick = None; self.net_view.pending = None; self.net_view.update(); return
         if tool in ("link", "move"):
             self.pending_node = None; self.net_view.pending = None; self.net_view.update(); return
+        if tool == "road" and self.net_view.poly:
+            pts = list(self.net_view.poly); self.net_view.poly = []; self.net_view.update()
+            if len(pts) < 2: self.statusBar().showMessage("A road needs at least 2 points"); return
+            from .road_dialog import create_road; create_road(self, pts); return
         if tool == "catchment" and self.net_view.poly:
             pts = list(self.net_view.poly); self.net_view.poly = []; self.net_view.update()
             if len(pts) < 3: self.statusBar().showMessage("A catchment needs at least 3 corners"); return
@@ -824,6 +833,7 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
     def _selected(self):
         if self.net_view.sel_node in self.nodes: return "node", self.net_view.sel_node
         if self.net_view.sel in self.conduits: return "link", self.net_view.sel
+        if self.net_view.sel_catch in {r[0] for r in self.inp.rows("SUBCATCHMENTS")}: return "catch", self.net_view.sel_catch
         return None, None
 
     def props_selected(self):
@@ -831,10 +841,41 @@ class MainWindow(QMainWindow, AnimActions, BackdropActions, CadActions, SwmmMenu
         if k: self._open_item(k, n)
         else: self.statusBar().showMessage("Nothing selected: click a node or channel with the Select tool first")
 
+    def _road_at(self, x, y):
+        """Nama road yang ROW-nya (setengah lebar sisi terluas) melingkupi titik (x, y); None bila tidak ada."""
+        from shapely.geometry import LineString, Point
+        from ..core import xs as XSM
+        from ..core.row_sections import TEMPLATES
+        best = None
+        for n, r in self.road.roads.items():
+            if len(r.centerline) < 2: continue
+            c = r.row_runs[0][2] if r.row_runs else None; xd = self.road.xs.get(c)
+            xx = XSM.XS.from_dict(xd) if xd else (XSM.from_template(c) if c in TEMPLATES else None)
+            hw = max(xx.half_width("R"), xx.half_width("L")) if xx else max(r.half_width_left, r.half_width_right) + r.shoulder_width
+            d = LineString([tuple(p) for p in r.centerline]).distance(Point(x, y))
+            if d <= max(hw, 2.0) and (best is None or d < best[0]): best = (d, n)
+        return best[1] if best else None
+
+    def _pick_road_name(self, title):
+        if not self.road.roads: self.statusBar().showMessage("There is no road yet"); return None
+        from PySide6.QtWidgets import QInputDialog
+        r, ok = QInputDialog.getItem(self, title, "Road:", list(self.road.roads), 0, False); return r if ok else None
+
+    def road_edit_widths(self):
+        r = self._pick_road_name("Edit road widths")
+        if r:
+            from .road_dialog import edit_road; edit_road(self, r)
+
+    def road_delete_pick(self):
+        r = self._pick_road_name("Delete road")
+        if r and QMessageBox.question(self, "Delete road", f"Delete road '{r}' and its ROW strips?") == QMessageBox.Yes:
+            from .road_dialog import delete_road; delete_road(self, r)
+
     def delete_selected(self):
         k, n = self._selected()
         if not k: return
         if k == "node": self._edit(lambda: edit.delete_node(self.inp, n), f"Deleted {n} (Ctrl+Z to undo)"); self.net_view.sel_node = None
+        elif k == "catch": self.net_view.sel_catch = None; self._edit(lambda: edit.delete_subcatchment(self.inp, n), f"Deleted catchment {n} (Ctrl+Z to undo)")
         else: self._edit(lambda: edit.delete_link(self.inp, n), f"Deleted {n} (Ctrl+Z to undo)"); self.net_view.set_selected(None)
 
     def reverse_selected(self):

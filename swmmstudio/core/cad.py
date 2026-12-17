@@ -114,6 +114,15 @@ def _flatten(e, dist):
     return pts
 
 
+def lw_xy(e, dist=0.05):
+    """Titik (x, y) LWPOLYLINE; segmen bulge (busur) diratakan -> lengkung tetap halus, bukan jadi garis lurus antar vertex."""
+    pl = e.get_points("xyb")
+    if not any(abs(b) > 1e-9 for _, _, b in pl): return [(p[0], p[1]) for p in pl]
+    pts = [(v[0], v[1]) for v in _flatten(e, dist)]
+    if e.closed and len(pts) > 1 and pts[0] == pts[-1]: pts.pop()
+    return pts
+
+
 def _geom(e, flat_dist):
     """-> (list[(x,y,z)], closed) atau None untuk entitas non-kurva."""
     t = e.dxftype()

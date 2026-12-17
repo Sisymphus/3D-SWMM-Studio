@@ -52,6 +52,7 @@ def read_masterplan(dxf_path: str, bbox: tuple, cache: str | None = None) -> Mas
     if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(dxf_path):
         return MasterPlan.load_cache(cache)
     import ezdxf
+    from .cad import lw_xy
     doc = ezdxf.readfile(dxf_path); ms = doc.modelspace(); mp = MasterPlan(bbox=bbox)
     inb = lambda x, y: bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]
     def texts(layers):
@@ -66,14 +67,14 @@ def read_masterplan(dxf_path: str, bbox: tuple, cache: str | None = None) -> Mas
     mp.grade_pts = texts(GRADE_LAYERS); mp.slope_pts = texts(["SLOPE EL.1"])
     for l in GREEN_LAYERS:
         for e in ms.query(f'LWPOLYLINE[layer=="{l}"]'):
-            P = [tuple(p) for p in e.get_points("xy")]
+            P = lw_xy(e)
             if e.closed and len(P) > 2 and any(inb(*q) for q in P): mp.green.append(P)
     for e in ms.query('LWPOLYLINE[layer=="Jalan As 1"]'):
-        P = [tuple(p) for p in e.get_points("xy")]
+        P = lw_xy(e)
         if any(inb(*q) for q in P): mp.road_cl.append(P)
     for e in ms.query('*[layer=="AR-JALAN ASPAL"]'):
         try:
-            if e.dxftype() == "LWPOLYLINE": P = [tuple(q) for q in e.get_points("xy")]; cl = bool(e.closed)
+            if e.dxftype() == "LWPOLYLINE": P = lw_xy(e); cl = bool(e.closed)
             elif e.dxftype() == "LINE": P = [(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)]; cl = False
             elif e.dxftype() == "ARC": P = [(v.x, v.y) for v in e.flattening(0.3)]; cl = False
             else: continue

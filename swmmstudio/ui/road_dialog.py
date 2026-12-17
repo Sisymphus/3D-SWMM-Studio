@@ -49,6 +49,91 @@ class XSCanvas(QWidget):
         if z: p.setPen(QColor("#7fb7ff")); p.drawText(20, 34, f"Channel inner edge {z[0]:g} m from CL   |   strip {z[1] - z[0]:g} m" + (f"   |   clearance {z[1] - z[0] - (B + 2 * t):+.2f} m" if B else ""))
 
 
+class RoadFormDialog(QDialog):
+    """Isian cepat lebar jalan: tiap jenis (median, jalan, kanstin, trotoar, taman, saluran, utility) kiri & kanan; 0 = tidak ada."""
+    def __init__(self, win, title, name="", xs=None, create=True):
+        super().__init__(win); self.win = win; self.setWindowTitle(title); self.create = create
+        from PySide6.QtWidgets import QGridLayout
+        self.name = QLineEdit(name); self.name.setEnabled(create)
+        self.z0 = QDoubleSpinBox(); self.z1 = QDoubleSpinBox()
+        for z in (self.z0, self.z1): z.setRange(-1000, 10000); z.setDecimals(3); z.setValue(5.0)
+        self.base = QComboBox(); self.base.addItem("(blank)")
+        names = list(dict.fromkeys(list(win.road.xs) + list(TEMPLATES))); self.base.addItems(names)
+        self.same = QCheckBox("Left = right"); self.same.setChecked(True)
+        self.sp = {}; g = QGridLayout(); g.addWidget(QLabel("Left"), 0, 1); g.addWidget(QLabel("Right"), 0, 2)
+        for i, (k, lab) in enumerate(XSM.FORM_KINDS, 1):
+            g.addWidget(QLabel(lab + " (m)"), i, 0)
+            for j, sd in ((1, "L"), (2, "R")):
+                sp = QDoubleSpinBox(); sp.setRange(0, 500); sp.setDecimals(2); sp.setSingleStep(0.1); self.sp[(k, sd)] = sp; g.addWidget(sp, i, j)
+            self.sp[(k, "R")].valueChanged.connect(lambda v, k=k: self.same.isChecked() and self.sp[(k, "L")].setValue(v))
+        self.same.toggled.connect(lambda on: [self.sp[(k, "L")].setValue(self.sp[(k, "R")].value()) for k, _ in XSM.FORM_KINDS] if on else None)
+        L = QVBoxLayout(self)
+        f = QGridLayout(); f.addWidget(QLabel("Name"), 0, 0); f.addWidget(self.name, 0, 1)
+        if create: f.addWidget(QLabel("Crown EL start / end (m)"), 1, 0); f.addWidget(self.z0, 1, 1); f.addWidget(self.z1, 1, 2)
+        f.addWidget(QLabel("Start from section"), 2, 0); f.addWidget(self.base, 2, 1)
+        L.addLayout(f); L.addWidget(self.same); L.addLayout(g)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(self._ok); bb.rejected.connect(self.reject); L.addWidget(bb)
+        self.base.currentTextChanged.connect(self._prefill)
+        if xs is not None: self._set(xs)
+        else: self.base.setCurrentText("ROW 32" if "ROW 32" in names else "(blank)")
+
+    def _prefill(self, n):
+        x = self.win.road.xs.get(n); x = XSM.XS.from_dict(x) if x else (XSM.from_template(n) if n in TEMPLATES else None)
+        if x: self._set(x)
+
+    def _set(self, x):
+        self.same.setChecked(False)
+        for sd in ("R", "L"):
+            w = {}
+            for k, ww, *_ in x.half(sd): w[k] = w.get(k, 0.0) + float(ww)
+            for k, _ in XSM.FORM_KINDS: self.sp[(k, sd)].setValue(w.get(k, 0.0))
+        self.same.setChecked(x.left is None)
+
+    def _ok(self):
+        if not self.name.text().strip(): QMessageBox.warning(self, "Road", "Give the road a name."); return
+        if self.sp[("ASPAL", "R")].value() <= 0 and self.sp[("ASPAL", "L")].value() <= 0: QMessageBox.warning(self, "Road", "The road (asphalt) width must be more than 0."); return
+        self.accept()
+
+    def xs(self, xs_name):
+        g = lambda sd: {k: self.sp[(k, sd)].value() for k, _ in XSM.FORM_KINDS}
+        return XSM.xs_from_widths(xs_name, g("R"), g("L"))
+
+
+def _redraw(win):
+    win.dirty = True; win.net_view.set_model(win.inp, win.road, win.site, keep_view=True)
+    try: win._refresh_road()
+    except Exception: pass
+
+
+def create_road(win, pts, parent=None):
+    """Road baru dari titik centerline (hasil gambar di peta 2D): form lebar -> Road + section sendiri + row_runs supaya langsung tergambar sebesar ROW-nya."""
+    d = RoadFormDialog(parent or win, "New road", f"Road {len(win.road.roads) + 1}")
+    if d.exec() != QDialog.Accepted: return None
+    name = d.name.text().strip()
+    if name in win.road.roads: QMessageBox.warning(win, "Road", f"A road named '{name}' already exists."); return None
+    x = d.xs(f"{name} ROW"); win.road.xs[x.name] = x.to_dict(); XSM.register(x)
+    r = XSM.road_from_polyline(name, pts, d.z0.value(), d.z1.value(), x); r.row_runs = [[0.0, r.profile[-1][0], x.name]]
+    win.road.roads[name] = r; _redraw(win)
+    win.statusBar().showMessage(f"Road '{name}' created: {len(pts)} points, {r.profile[-1][0]:.1f} m long, ROW {x.row():g} m"); return r
+
+
+def edit_road(win, name, parent=None):
+    r = win.road.roads[name]; cls = r.row_runs[0][2] if r.row_runs else None
+    x0 = win.road.xs.get(cls); x0 = XSM.XS.from_dict(x0) if x0 else (XSM.from_template(cls) if cls in TEMPLATES else None)
+    d = RoadFormDialog(parent or win, f"Road widths - {name}", name, x0, create=False)
+    if d.exec() != QDialog.Accepted: return False
+    x = d.xs(f"{name} ROW"); win.road.xs[x.name] = x.to_dict(); XSM.register(x); XSM.apply_to_road(x, r)
+    L = r.profile[-1][0]; r.row_runs = [[0.0, L, x.name]]; _redraw(win)
+    win.statusBar().showMessage(f"Road '{name}': ROW {x.row():g} m"); return True
+
+
+def delete_road(win, name):
+    """Hapus road beserta placement saluran yang menunjuk ke sana (saluran di model tidak ikut terhapus)."""
+    win.road.roads.pop(name, None); gone = [l for l, p in win.road.placements.items() if p.road == name]
+    for l in gone: win.road.placements.pop(l)
+    _redraw(win); win.statusBar().showMessage(f"Road '{name}' deleted ({len(gone)} channel placements released)")
+
+
 class RoadDialog(QDialog):
     def __init__(self, win):
         super().__init__(win); self.win = win; self.setWindowTitle("Road design - cross section and channel position"); self.resize(1100, 700); self._loading = False
@@ -70,7 +155,7 @@ class RoadDialog(QDialog):
         for t, f in (("From CAD (DXF)…", self.imp_dxf), ("From PDF…", self.imp_pdf)):
             b = QPushButton(t); b.clicked.connect(f); imp.addWidget(b)
         L.addLayout(imp); bar = QHBoxLayout()
-        for t, f in (("Save section", self.save_new), ("Apply to road…", self.apply_road), ("New road…", self.new_road)):
+        for t, f in (("Save section", self.save_new), ("Apply to road…", self.apply_road), ("New road…", self.new_road), ("Edit road widths…", self.edit_widths), ("Delete road…", self.del_road)):
             b = QPushButton(t); b.clicked.connect(f); bar.addWidget(b)
         L.addLayout(bar); lw = QWidget(); lw.setLayout(L); lw.setMaximumWidth(460)
         h = QHBoxLayout(self); h.addWidget(lw); h.addWidget(self.cv, 1)
@@ -166,12 +251,26 @@ class RoadDialog(QDialog):
         if x.zone("SALURAN", "R") is not None and links: n = XSM.place_channels(w.road, x, links, r, "R")
         w.dirty = True; w._refresh_road(); w.statusBar().showMessage(f"{r}: pavement {x.asphalt_edge('R'):g} m, channel inner edge {x.zone('SALURAN', 'R')[0] if x.zone('SALURAN', 'R') else 0:g} m; {n} channel placements updated")
 
+    def _pick_road(self, title):
+        if not self.win.road.roads: QMessageBox.information(self, "No road", "There is no road yet."); return None
+        r, ok = QInputDialog.getItem(self, title, "Road:", list(self.win.road.roads), 0, False); return r if ok else None
+
+    def edit_widths(self):
+        r = self._pick_road("Edit road widths")
+        if r: edit_road(self.win, r, self)
+
+    def del_road(self):
+        r = self._pick_road("Delete road")
+        if r and QMessageBox.question(self, "Delete road", f"Delete '{r}' and its ROW strips?") == QMessageBox.Yes: delete_road(self.win, r)
+
     def new_road(self):
         w = self.win; name, ok = QInputDialog.getText(self, "New road", "Road name:", text=f"Road {len(w.road.roads) + 1}")
         if not ok or not name: return
-        src, ok = QInputDialog.getItem(self, "New road", "Alignment from:", ["Typed XY list", "CAD layer (DXF)"], 0, False)
+        src, ok = QInputDialog.getItem(self, "New road", "Alignment from:", ["Draw on the 2D map", "Typed XY list", "CAD layer (DXF)"], 0, False)
         if not ok: return
         pts = []
+        if src.startswith("Draw"):
+            self.accept(); w.net_panel.tool_btn["road"].setChecked(True); w.statusBar().showMessage("Click the road centreline points on the 2D map, Enter / right-click to finish"); return
         if src.startswith("Typed"):
             d = QDialog(self); d.setWindowTitle("XY points"); l = QVBoxLayout(d); te = QPlainTextEdit(); te.setPlaceholderText("x, y   (one point per line, metres)"); l.addWidget(te)
             bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(d.accept); bb.rejected.connect(d.reject); l.addWidget(bb)
@@ -190,7 +289,7 @@ class RoadDialog(QDialog):
             doc = fastdxf.open_slim(p, [l]) or cad.open_cad(p); pl = []
             for e in doc.modelspace():
                 if e.dxf.layer != l: continue
-                if e.dxftype() == "LWPOLYLINE": pl.append([(a, b) for a, b, *_ in e.get_points("xy")])
+                if e.dxftype() == "LWPOLYLINE": pl.append(cad.lw_xy(e))
                 elif e.dxftype() == "LINE": pl.append([(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)])
             if not pl: QMessageBox.warning(self, "CAD", "No usable polylines on that layer."); return
             pts = max(pl, key=len)
