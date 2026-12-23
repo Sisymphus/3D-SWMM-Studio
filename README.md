@@ -48,7 +48,7 @@ check the results, and send the network to BIM (IFC) — in a Revit-style interf
 ## Install
 
 ### Windows (no Python needed)
-Download `SWMMStudio-windows.zip` from the latest **Actions** run (artifact) or **Releases**, extract, run `SWMMStudio.exe`.
+Download `SWMMStudio-windows.zip` from **Releases**, extract, run `SWMMStudio.exe`.
 See [Building the Windows exe](#building-the-windows-exe) to produce it yourself.
 
 ### From source
@@ -104,8 +104,8 @@ and the shift is stored in `IfcMapConversion`. Requires `ifcopenshell`.
 ## Building the Windows exe
 
 1. Push this repository to GitHub.
-2. **Actions → Build Windows (SWMM Studio) → Run workflow** (or push a tag like `v0.1` to also create a Release).
-3. Download the `SWMMStudio-windows` artifact.
+2. **Actions → Build Windows (SWMM Studio) → Run workflow** (or push a tag like `v0.1`).
+3. Download `SWMMStudio-windows.zip` from **Releases**.
 
 The workflow uses the bundled official `swmm5.dll`, installs `requirements.txt`, and packages with PyInstaller.
 
